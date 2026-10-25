@@ -588,12 +588,17 @@ function applyBlockSubtotals(rows, headerIdx, mapping) {
   const costOf = (r) => { const v = Number(String((r || [])[mapping.cost] ?? '').replace(/,/g, '')); return Number.isFinite(v) ? v : null; };
   const hoursOf = (r) => { const v = (r || [])[mapping.hours]; return v == null || v === '' ? null : Number(v); };
   const isHeaderRow = (r) => (r || []).some((c) => typeof c === 'string' && /ת\.?ז|תעודת זהות|מספר זהות/.test(c));
-  const symbolIn = (r) => {
-    // הסמל: מספר של 5-7 ספרות בעמודה שאינה עמודת הת"ז (שם משפחה/פרטי/מחלקה)
+  const symbolIn = (r, colSums) => {
+    // הסמל: מספר של 5-7 ספרות בעמודה שאינה עמודת הת"ז (שם משפחה/פרטי/מחלקה).
+    // מספר שהוא סכום העמודה בבלוק (נטו/ביטוח לאומי/מס — לוד 25.10: 322255 היה
+    // סך הנטו של 88 עובדות ונקרא כסמל גן) הוא סיכום ולא סמל
     for (let c = 0; c < (r || []).length; c++) {
       if (c === mapping.id || c === mapping.cost || c === mapping.gross || c === mapping.hours || c === mapping.instSymbol) continue;
       const s = String(r[c] ?? '').trim();
-      if (/^\d{5,7}$/.test(s)) return { col: c, symbol: s };
+      if (!/^\d{5,7}$/.test(s)) continue;
+      const sum = colSums && colSums[c];
+      if (sum && Math.abs(Number(s) - sum) <= Math.max(2, sum * 0.01)) continue;
+      return { col: c, symbol: s };
     }
     return null;
   };
@@ -607,20 +612,22 @@ function applyBlockSubtotals(rows, headerIdx, mapping) {
     return parts.join(' ');
   };
   const subtotals = [];
-  let blockStart = headerIdx + 1, blockSum = 0, blockRows = [];
+  let blockStart = headerIdx + 1, blockSum = 0, blockRows = [], colSums = {};
+  const numOf = (v) => { if (v == null || v === '') return null; const n = Number(String(v).replace(/,/g, '')); return Number.isFinite(n) ? n : null; };
   for (let i = headerIdx + 1; i < rows.length; i++) {
     const r = rows[i] || [];
     if (!r.some((c) => c != null && c !== '')) continue;
-    if (isHeaderRow(r)) { blockStart = i + 1; blockSum = 0; blockRows = []; continue; }
-    const cost = costOf(r), hrs = hoursOf(r), sym = symbolIn(r);
+    if (isHeaderRow(r)) { blockStart = i + 1; blockSum = 0; blockRows = []; colSums = {}; continue; }
+    const cost = costOf(r), hrs = hoursOf(r), sym = symbolIn(r, colSums);
     const idDigits = String(r[mapping.id] ?? '').replace(/\D/g, '');
     const looksSubtotal = sym && cost != null && cost > 0 && (hrs == null || hrs === 0) && (idDigits.length < 7 || !idDigits);
     if (looksSubtotal && blockRows.length && Math.abs(cost - blockSum) <= Math.max(2, cost * 0.01)) {
       subtotals.push({ row: i, from: blockStart, rows: blockRows.slice(), symbol: sym.symbol, name: nameIn(r, sym.col) });
-      blockStart = i + 1; blockSum = 0; blockRows = [];
+      blockStart = i + 1; blockSum = 0; blockRows = []; colSums = {};
       continue;
     }
     if (cost != null) blockSum += cost;
+    r.forEach((v, c) => { const n = numOf(v); if (n != null) colSums[c] = (colSums[c] || 0) + n; });
     blockRows.push(i);
   }
   if (!subtotals.length) return { rows, mapping };
