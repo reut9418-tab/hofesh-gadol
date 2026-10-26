@@ -177,6 +177,10 @@ function parseAggregateSheet(rows, sheetName, wb = null, opts = {}) {
           baskets[key] = nb;
           actual[key] = cols.actual >= 0 ? (num(row[cols.actual]) || 0) : 0;
           unused[key] = cols.unused >= 0 ? (num(row[cols.unused]) || 0) : 0;
+        } else if (nb == null && actual[key] == null && cols.actual >= 0) {
+          // שורה בלי תקציב נורמטיבי אך עם ביצוע (סגני רכזים — אפרת 26.10): הביצוע נרשם
+          const av = num(row[cols.actual]);
+          if (av != null) actual[key] = av;
         }
       }
     }
@@ -828,6 +832,11 @@ function parseBudgetFile(buf, opts = {}) {
             cur.baskets[key] = nb;
             cur.actual[key] = cols.actual >= 0 ? (num(row[cols.actual]) || 0) : 0;
             cur.unused[key] = cols.unused >= 0 ? (num(row[cols.unused]) || 0) : 0;
+          } else if (nb == null && cur.actual[key] == null && cols.actual >= 0) {
+            // "שכר סגני רכזים" בתבנית בתי הספר: ביצוע בלי תקציב נורמטיבי בשורה (אפרת
+            // 26.10 — 18,974 ₪ של שתי סגניות נשמטו מ"שכר בדוח הביצוע"); הביצוע נרשם
+            const av = num(row[cols.actual]);
+            if (av != null) cur.actual[key] = av;
           }
         }
       }
