@@ -190,6 +190,8 @@ async function migrate(db) {
   for (const c of ['symbol_override TEXT', 'staff_type TEXT', 'role TEXT',
     'moved_from_dept TEXT', 'moved_from_symbol TEXT', 'move_declined INTEGER DEFAULT 0']) await add('cost_rows', c);
   await add('cost_files', 'payer TEXT');
+  // "הסכום המירבי המוכר" של הסל מקובץ המשרד (ניהול ותפעול במכתב ללקוח — אור עקיבא 26.10)
+  await add('baskets', 'recognized_amount REAL');
   await add('ledger_files', 'payer TEXT');
   // מע"מ ברמת קובץ העלות (לביא/אביב 13.10): עובדי קבלן שמגיש חשבונית — העלות
   // המוכרת כוללת מע"מ גם כשהלקוח עצמו לא חייב; הדגל מועתק לשורות הקובץ

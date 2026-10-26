@@ -67,7 +67,9 @@ async function stage2Data(db, report, client, authority, { light = false } = {})
     const bfsRecognized = r2(Math.min(bfsAllocated, u.flexAvailable));
     // ניהול ותפעול (תקורת ה-7%): מוכרת במלואה — 100% מתקציב הסל (כלל רעות
     // 16.9.2026, "ברוב המקרים") — ללא תלות בכרטסות; פר מוסד בבתי"ס, במרוכז בגנים
-    const mgmtRecognized = r2(u.management || 0);
+    // כשהדוח הסופי חישב "הסכום המירבי המוכר" לסל — הוא הקובע (רעות 26.10, אור עקיבא:
+    // ביצוע 75,000 מול תקציב 57,215 — המשרד מכיר 57,215 בלבד)
+    const mgmtRecognized = r2(u.managementRecognized != null ? u.managementRecognized : (u.management || 0));
     // מכינות: פעילות חוץ (יום סיור) ו-AI מוכרים לפי הכרטסות עד תקרת הסל הייעודי
     const tripAiRecognized = r2((u.tripRecognized || 0) + (u.aiRecognized || 0));
     const income = (u.children && d.tariff) ? r2(u.children * d.tariff) : 0;

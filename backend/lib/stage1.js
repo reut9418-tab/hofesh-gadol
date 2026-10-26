@@ -119,8 +119,12 @@ async function stage1Data(db, report, client, authority) {
   const insts = await db.prepare('SELECT * FROM institutions WHERE report_id = ? ORDER BY symbol').all(report.id);
   const basketsOf = async (instId) => {
     const m = {};
-    (await db.prepare('SELECT basket_type, budget_amount FROM baskets WHERE institution_id = ?').all(instId))
-      .forEach((b) => { m[b.basket_type] = (m[b.basket_type] || 0) + Number(b.budget_amount); });
+    (await db.prepare('SELECT basket_type, budget_amount, recognized_amount FROM baskets WHERE institution_id = ?').all(instId))
+      .forEach((b) => {
+        m[b.basket_type] = (m[b.basket_type] || 0) + Number(b.budget_amount);
+        // תקורת הניהול המוכרת כפי שחישב קובץ המשרד ("הסכום המירבי המוכר") — למכתב ללקוח
+        if (b.basket_type === 'management' && b.recognized_amount != null) m.managementRecognized = (m.managementRecognized || 0) + Number(b.recognized_amount);
+      });
     return m;
   };
 
@@ -294,6 +298,8 @@ async function stage1Data(db, report, client, authority) {
       coordHours: split.coordHours || 0,
       coordHoursCap: report.framework !== 'gardens' ? coordHoursCapFor(report, baskets.coordinator) : null,
       management: baskets.management || 0,
+      // "הסכום המירבי המוכר" לניהול ותפעול מהדוח הסופי (null = הקובץ לא חישב → 100% תקציב)
+      managementRecognized: baskets.managementRecognized != null ? baskets.managementRecognized : null,
       // מכינות: פעילות חוץ (יום סיור) ו-AI — ההכרה עד תקרת הסל
       tripBudget, tripAllocated, tripRecognized: Math.min(tripAllocated, tripBudget),
       aiBudget, aiAllocated, aiRecognized: Math.min(aiAllocated, aiBudget),

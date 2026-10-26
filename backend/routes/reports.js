@@ -309,8 +309,11 @@ async function storeParsedBudget(db, id, report, parsed, wb) {
       inst.paymentTotal ?? null, inst.paymentAides ?? null, inst.paymentNote ?? null,
       salaryActualOf(inst))).lastInsertRowid;
     // סלי המוסד במקביל (סבב אחד מול המסד במקום סבב לכל סל)
+    // לצד התקציב נשמרים הביצוע ו"הסכום המירבי המוכר" של הסל מהקובץ — המכתב
+    // ללקוח מציג את תקורת הניהול המוכרת כפי שהדוח הסופי חישב (אור עקיבא 26.10)
     await Promise.all(Object.entries(inst.baskets || {}).filter(([, amount]) => amount > 0).map(([type, amount]) =>
-      db.prepare('INSERT INTO baskets (institution_id, basket_type, budget_amount) VALUES (?, ?, ?)').run(iid, type, amount)));
+      db.prepare('INSERT INTO baskets (institution_id, basket_type, budget_amount, actual_amount, recognized_amount) VALUES (?, ?, ?, ?, ?)')
+        .run(iid, type, amount, (inst.actual || {})[type] ?? 0, (inst.recognized || {})[type] ?? null)));
   }
 
 }

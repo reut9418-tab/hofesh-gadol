@@ -63,7 +63,7 @@ function parseAggregateSheet(rows, sheetName, wb = null, opts = {}) {
   let cols = null, total = 0, totalNet = null, totalActual = 0, netActual = null, totalUnused = 0;
   let totalNormative = 0; // גיבוי: "סה"כ תקציב נורמטיבי" ממקטע העלויות
   let flexMode = false, flexCols = null; // מקטע "בדיקת ניצול תקציב סל גמיש"
-  const baskets = {}, actual = {}, unused = {};
+  const baskets = {}, actual = {}, unused = {}, recognized = {};
   // גיבוי אחרון: התעריפים-לילד ממקטע "עלויות נורמטיביות"/"נתוני עזר" —
   // כשבקרת האיוש של המשרד מאפסת את החישוב, בונים תקציב = הרשמה × תעריף
   let tariffCol = -1, perChildShare = null;
@@ -177,6 +177,9 @@ function parseAggregateSheet(rows, sheetName, wb = null, opts = {}) {
           baskets[key] = nb;
           actual[key] = cols.actual >= 0 ? (num(row[cols.actual]) || 0) : 0;
           unused[key] = cols.unused >= 0 ? (num(row[cols.unused]) || 0) : 0;
+          // "הסכום המירבי המוכר" — מה שהמשרד מכיר בסל (אור עקיבא 26.10: ניהול ותפעול
+          // 75,000 בביצוע, 57,215 מוכר); המכתב ללקוח מציג את המוכר מהדוח הסופי
+          if (cols.maxRec >= 0) { const rv = num(row[cols.maxRec]); if (rv != null) recognized[key] = rv; }
         } else if (nb == null && actual[key] == null && cols.actual >= 0) {
           // שורה בלי תקציב נורמטיבי אך עם ביצוע (סגני רכזים — אפרת 26.10): הביצוע נרשם
           const av = num(row[cols.actual]);
@@ -268,7 +271,7 @@ function parseAggregateSheet(rows, sheetName, wb = null, opts = {}) {
     coordRatePerGarden, // תעריף רכזת לגן — להשלמת תקציב הריכוז מלשונית הרכזות
     eligibleReg: kids, eligibleSpec: spec,
     gardensCount: gardens, coordinators,
-    baskets, actual, unused,
+    baskets, actual, unused, recognized,
     total: budget || 0, totalActual: netActual ?? totalActual, totalUnused,
     paymentTotal, paymentAides, paymentNote,
   };
@@ -732,7 +735,7 @@ function parseBudgetFile(buf, opts = {}) {
         pushCur();
         // שם המוסד — התא הטקסטואלי הראשון באותה שורה (לרוב לפני "סמל המוסד")
         const name = row.slice(0, symIdx).map(norm).filter((x) => x && !/^\d+$/.test(x)).pop() || '';
-        cur = { symbol: symVal, name: name.replace(/^בית הספר\s*/, ''), size: null, days: null, eligibleReg: null, eligibleSpec: null, baskets: {}, actual: {}, unused: {}, total: 0, totalActual: 0, totalUnused: 0, flexAlloc: { instruction: 0, coordinator: 0 } };
+        cur = { symbol: symVal, name: name.replace(/^בית הספר\s*/, ''), size: null, days: null, eligibleReg: null, eligibleSpec: null, baskets: {}, actual: {}, unused: {}, recognized: {}, total: 0, totalActual: 0, totalUnused: 0, flexAlloc: { instruction: 0, coordinator: 0 } };
         cols = null; flexMode = false; flexCols = null; pendingFlexAlloc = null; // בלוק חדש — לא יורשים מהקודם
         continue;
       }
@@ -832,6 +835,8 @@ function parseBudgetFile(buf, opts = {}) {
             cur.baskets[key] = nb;
             cur.actual[key] = cols.actual >= 0 ? (num(row[cols.actual]) || 0) : 0;
             cur.unused[key] = cols.unused >= 0 ? (num(row[cols.unused]) || 0) : 0;
+            // "הסכום המירבי המוכר" של הסל בקובץ (ראו parseAggregateSheet)
+            if (cols.maxRec >= 0) { const rv = num(row[cols.maxRec]); if (rv != null) cur.recognized[key] = rv; }
           } else if (nb == null && cur.actual[key] == null && cols.actual >= 0) {
             // "שכר סגני רכזים" בתבנית בתי הספר: ביצוע בלי תקציב נורמטיבי בשורה (אפרת
             // 26.10 — 18,974 ₪ של שתי סגניות נשמטו מ"שכר בדוח הביצוע"); הביצוע נרשם
