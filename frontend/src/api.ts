@@ -433,4 +433,39 @@ export const downloadTargetsXlsx = async (reportId: number) => {
 export const applyMove = (reportId: number, rowId: number, decision: 'move' | 'decline', toSymbol?: string) =>
   api.post(`/reports/${reportId}/apply-move`, { rowId, decision, toSymbol }).then((r) => r.data);
 
+/* ---------- שלב 3 — מכתבי זכאות של משרד החינוך ---------- */
+export type EntitlementBasket = { actual: number | null; normative: number | null; pct: number | null; recognized: number | null; unused: number | null };
+export type EntitlementRow = {
+  itemId: number; symbol: string | null; name: string; statusType: string | null;
+  ministry: number | null; ministryAides: number; ours: number | null; oursAides: number; diff: number | null; pct: number | null; significant: boolean;
+  kids: { reported: number | null; control: number | null; eligible: number | null; ours: number | null };
+  netActual: number | null; netNormative: number | null; flexAddition: number | null; stateShare: number | null; staffingOk: number | null;
+  baskets: Record<string, EntitlementBasket>; inSystem: boolean;
+};
+export type EntitlementReport = {
+  reportId: number; label: string; framework: string; program: string; hasFinalFile: boolean; finalFileAt: string | null;
+  rows: EntitlementRow[];
+  totals: { ministry: number; ours: number; diff: number; ministryAides: number; oursAides: number; compared: number; missingOurs: number };
+  notInLetter: { symbol: string; name: string; ours: number | null }[];
+};
+export type EntitlementSummary = { status: string; kids?: Record<string, number | null>; amounts?: Record<string, number | null> };
+export type EntitlementLetter = {
+  id: number; filename: string; letterDate: string | null; authority: string | null; beneficiarySymbol: string | null;
+  periodFrom: string | null; periodTo: string | null; totalEntitlement: number | null; appealDeadline: string | null; submittedAt: string | null;
+  createdAt: string; note: string | null; summaries: EntitlementSummary[]; warnings: string[];
+  reports: EntitlementReport[];
+  unmatched: { symbol: string | null; name: string | null; framework: string; statusType: string | null; ministry: number | null }[];
+  unmatchedTotal: number;
+};
+export type EntitlementsData = { letters: EntitlementLetter[]; uncovered: { reportId: number; label: string; hasFinalFile: boolean }[]; thresholds: { pct: number; abs: number } };
+export const getEntitlements = (clientId: number): Promise<EntitlementsData> => api.get(`/clients/${clientId}/entitlements`).then((r) => r.data);
+export const uploadEntitlementLetter = async (clientId: number, file: File) => {
+  await wakeServer();
+  const fd = new FormData();
+  fd.append('file', file);
+  return api.post(`/clients/${clientId}/entitlement-letters`, fd).then((r) => r.data);
+};
+export const deleteEntitlementLetter = (id: number) => api.delete(`/entitlement-letters/${id}`).then((r) => r.data);
+export const entitlementLetterPdfUrl = (id: number) => `${API_BASE}/entitlement-letters/${id}/pdf`;
+
 export default api;

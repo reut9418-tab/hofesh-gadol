@@ -1,0 +1,192 @@
+/* שלב 3 — מכתבי זכאות של משרד החינוך (רעות 14.12.2026):
+   העלאת מכתב הזכאות (PDF) ברמת הלקוח, פירוקו לפריטים לפי מוסד (ולגנים במרוכז),
+   שיוך אוטומטי לדוחות הלקוח (מסגרת + תקופה + סמל), והשוואה בין "סה"כ לתשלום
+   בתוספת גמישות" שאישר המשרד לבין אותה שורה בדוח הסופי שהועלה בשלב 2
+   (institutions.payment_total). אומדן המערכת אינו משמש להשוואה. */
+const express = require('express');
+const router = express.Router();
+const multer = require('multer');
+const { getDB } = require('../db');
+const { parseEntitlementLetter } = require('../lib/entitlementLetter');
+const { isPdfBuffer } = require('../lib/ledgerPdf');
+const { reportLabel } = require('../lib/domain');
+
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 40 * 1024 * 1024 } });
+const ah = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
+const r2 = (n) => (n == null ? null : Math.round(n * 100) / 100);
+/* פער "משמעותי" (רעות, ברירת מחדל): מעל 1% או מעל ₪500 */
+const SIGNIFICANT_PCT = 1, SIGNIFICANT_ABS = 500;
+
+/* התקופה במכתב → תוכנית: עד 21 יום מתחילת יולי = 15 יום; אחרת הרחבה */
+function programOfPeriod(from, to) {
+  if (!from || !to) return 'base15';
+  const d = (new Date(to) - new Date(from)) / 86400000 + 1;
+  const startDay = new Date(from).getDate();
+  return d <= 22 && startDay <= 5 ? 'base15' : 'extension';
+}
+
+/* שיוך פריטי המכתב לדוחות הלקוח: לפי מסגרת, תוכנית, ובבתי"ס — הדוח שבו הסמל
+   מופיע במוסדות. בגנים — דוח הגנים של אותה תוכנית (אם כמה רשויות: לפי שם הרשות) */
+async function assignItems(db, clientId, letter, items) {
+  const program = programOfPeriod(letter.periodFrom, letter.periodTo);
+  const reports = await db.prepare(`SELECT r.*, a.name auth_name FROM reports r LEFT JOIN authorities a ON a.id = r.authority_id WHERE r.client_id = ? ORDER BY r.id`).all(clientId);
+  const candidates = (fw) => reports.filter((r) => r.framework === fw && (r.program === program || (program === 'base15' && r.program === 'base')));
+  const symbolsByReport = new Map();
+  for (const r of candidates('schools')) {
+    const syms = (await db.prepare('SELECT symbol FROM institutions WHERE report_id = ?').all(r.id)).map((i) => String(i.symbol));
+    symbolsByReport.set(r.id, new Set(syms));
+  }
+  const authMatch = (r) => letter.authority && r.auth_name && (r.auth_name.includes(letter.authority) || letter.authority.includes(r.auth_name));
+  for (const it of items) {
+    it.reportId = null;
+    if (it.framework === 'schools' && it.symbol) {
+      const hits = candidates('schools').filter((r) => symbolsByReport.get(r.id)?.has(String(it.symbol)));
+      const pick = hits.find(authMatch) || hits[0];
+      if (pick) it.reportId = pick.id;
+    } else if (it.framework === 'gardens') {
+      const g = candidates('gardens');
+      const pick = g.find(authMatch) || (g.length === 1 ? g[0] : null) || g[0] || null;
+      if (pick) it.reportId = pick.id;
+    }
+  }
+  return { program };
+}
+
+/* ---------- העלאת מכתב ---------- */
+router.post('/clients/:clientId/entitlement-letters', upload.single('file'), ah(async (req, res) => {
+  const db = getDB();
+  const clientId = parseInt(req.params.clientId);
+  const client = await db.prepare('SELECT * FROM clients WHERE id = ?').get(clientId);
+  if (!client) return res.status(404).json({ error: 'לקוח לא נמצא' });
+  if (!req.file) return res.status(400).json({ error: 'לא צורף קובץ' });
+  if (!isPdfBuffer(req.file.buffer)) return res.status(422).json({ error: 'מכתב הזכאות צריך להיות קובץ PDF של משרד החינוך.' });
+  const originalName = Buffer.from(req.file.originalname, 'latin1').toString('utf8');
+  let parsed;
+  try { parsed = await parseEntitlementLetter(req.file.buffer); }
+  catch (e) { return res.status(422).json({ error: 'לא הצלחתי לקרוא את מכתב הזכאות: ' + e.message }); }
+  if (!parsed.items.length) {
+    return res.status(422).json({ error: 'לא זוהו מוסדות במכתב. ' + (parsed.warnings.join(' · ') || 'ייתכן שזה PDF סרוק (צילום) בלי טקסט, או מבנה מכתב שונה — שלחי לי אותו ואתאים את הקורא.') });
+  }
+  const authority = parsed.authority
+    ? await db.prepare('SELECT id FROM authorities WHERE client_id = ? AND (name LIKE ? OR ? LIKE \'%\' || name || \'%\') LIMIT 1').get(clientId, `%${parsed.authority}%`, parsed.authority)
+    : null;
+  const { program } = await assignItems(db, clientId, parsed, parsed.items);
+  const letterId = (await db.prepare(
+    `INSERT INTO entitlement_letters (client_id, authority_id, filename, letter_date, authority_name, beneficiary_symbol, period_from, period_to,
+       total_entitlement, appeal_deadline, submitted_at, summaries, warnings) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(clientId, authority ? authority.id : null, originalName, parsed.letterDate, parsed.authority, parsed.beneficiarySymbol, parsed.periodFrom, parsed.periodTo,
+    parsed.totalEntitlement, parsed.appealDeadline, parsed.submittedAt, JSON.stringify(parsed.summaries), JSON.stringify(parsed.warnings))).lastInsertRowid;
+  await db.prepare('INSERT INTO entitlement_letter_blobs (letter_id, data) VALUES (?, ?)').run(letterId, req.file.buffer);
+  for (let i = 0; i < parsed.items.length; i += 25) {
+    const chunk = parsed.items.slice(i, i + 25);
+    const ph = chunk.map(() => `(${Array(18).fill('?').join(',')})`).join(',');
+    await db.prepare(
+      `INSERT INTO entitlement_items (letter_id, report_id, framework, status_type, symbol, name, days, staffing_ok, kids_reported, kids_control, kids_eligible,
+         net_actual, net_normative, flex_addition, state_share, payment_total, payment_aides, baskets) VALUES ${ph}`
+    ).run(...chunk.flatMap((it) => [letterId, it.reportId, it.framework, it.status, it.symbol, it.name, it.days ?? null, it.staffingOk == null ? null : (it.staffingOk ? 1 : 0),
+      it.kidsReported ? (it.kidsReported.regular || 0) + (it.kidsReported.special || 0) : null,
+      it.kidsControl ? (it.kidsControl.regular || 0) + (it.kidsControl.special || 0) : null,
+      it.kidsEligible ? (it.kidsEligible.regular || 0) + (it.kidsEligible.special || 0) : null,
+      it.netActual ?? null, it.netNormative ?? null, it.flexAddition ?? null, it.stateShare ?? null, it.paymentTotal ?? null, it.paymentAides ?? 0, JSON.stringify(it.baskets || {})]));
+  }
+  const assigned = parsed.items.filter((i) => i.reportId).length;
+  res.status(201).json({ ok: true, letterId, items: parsed.items.length, assigned, program, authority: parsed.authority, totalEntitlement: parsed.totalEntitlement, warnings: parsed.warnings });
+}));
+
+/* ---------- ההשוואה ללקוח ---------- */
+router.get('/clients/:clientId/entitlements', ah(async (req, res) => {
+  const db = getDB();
+  const clientId = parseInt(req.params.clientId);
+  const client = await db.prepare('SELECT * FROM clients WHERE id = ?').get(clientId);
+  if (!client) return res.status(404).json({ error: 'לקוח לא נמצא' });
+  const letters = await db.prepare('SELECT * FROM entitlement_letters WHERE client_id = ? ORDER BY id DESC').all(clientId);
+  const reports = await db.prepare(`SELECT r.*, a.name auth_name FROM reports r LEFT JOIN authorities a ON a.id = r.authority_id WHERE r.client_id = ? ORDER BY r.id`).all(clientId);
+  const out = [];
+  for (const L of letters) {
+    const items = await db.prepare('SELECT * FROM entitlement_items WHERE letter_id = ? ORDER BY framework, symbol').all(L.id);
+    const byReport = new Map();
+    const unmatched = [];
+    for (const it of items) {
+      if (!it.report_id) { unmatched.push(it); continue; }
+      if (!byReport.has(it.report_id)) byReport.set(it.report_id, []);
+      byReport.get(it.report_id).push(it);
+    }
+    const reportsOut = [];
+    for (const [rid, list] of byReport) {
+      const report = reports.find((r) => r.id === rid);
+      if (!report) continue;
+      const insts = await db.prepare('SELECT symbol, name, children_count, payment_total, payment_aides FROM institutions WHERE report_id = ?').all(rid);
+      const instBySym = new Map(insts.map((i) => [String(i.symbol), i]));
+      const rows = [];
+      for (const it of list) {
+        // גנים במרוכז: מוסד יחיד בדוח; בתי"ס: לפי סמל
+        const inst = it.framework === 'gardens' ? (insts.length === 1 ? insts[0] : null) : instBySym.get(String(it.symbol));
+        const ours = inst && inst.payment_total != null ? Number(inst.payment_total) : null;
+        const oursAides = inst && inst.payment_aides != null ? Number(inst.payment_aides) : 0;
+        const ministry = it.payment_total != null ? Number(it.payment_total) : null;
+        const diff = ours != null && ministry != null ? r2(ministry - ours) : null;
+        const pct = diff != null && ours ? r2((diff / ours) * 100) : null;
+        let baskets = {}; try { baskets = JSON.parse(it.baskets || '{}'); } catch { /* ריק */ }
+        rows.push({
+          itemId: it.id, symbol: it.symbol, name: (inst && inst.name) || it.name || '', statusType: it.status_type,
+          ministry, ministryAides: Number(it.payment_aides) || 0, ours, oursAides, diff, pct,
+          significant: diff != null && (Math.abs(diff) > SIGNIFICANT_ABS || (pct != null && Math.abs(pct) > SIGNIFICANT_PCT)),
+          kids: { reported: it.kids_reported, control: it.kids_control, eligible: it.kids_eligible, ours: inst ? inst.children_count : null },
+          netActual: it.net_actual, netNormative: it.net_normative, flexAddition: it.flex_addition, stateShare: it.state_share, staffingOk: it.staffing_ok,
+          baskets, inSystem: !!inst,
+        });
+      }
+      const sum = (f) => r2(rows.reduce((s, r) => s + (f(r) || 0), 0));
+      const inLetterSyms = new Set(list.map((it) => String(it.symbol)));
+      const notInLetter = report.framework === 'gardens' ? [] : insts.filter((i) => !inLetterSyms.has(String(i.symbol))).map((i) => ({ symbol: i.symbol, name: i.name, ours: i.payment_total != null ? Number(i.payment_total) : null }));
+      reportsOut.push({
+        reportId: rid, label: `${report.auth_name && report.auth_name !== client.name ? report.auth_name + ' — ' : ''}${reportLabel(report.framework, report.program)}`,
+        framework: report.framework, program: report.program, hasFinalFile: !!report.final_file_at, finalFileAt: report.final_file_at,
+        rows: rows.sort((a, b) => Math.abs(b.diff || 0) - Math.abs(a.diff || 0)),
+        totals: { ministry: sum((r) => r.ministry), ours: sum((r) => r.ours), diff: sum((r) => r.diff), ministryAides: sum((r) => r.ministryAides), oursAides: sum((r) => r.oursAides),
+          compared: rows.filter((r) => r.diff != null).length, missingOurs: rows.filter((r) => r.ours == null).length },
+        notInLetter,
+      });
+    }
+    let summaries = [], warnings = [];
+    try { summaries = JSON.parse(L.summaries || '[]'); } catch { /* ריק */ }
+    try { warnings = JSON.parse(L.warnings || '[]'); } catch { /* ריק */ }
+    out.push({
+      id: L.id, filename: L.filename, letterDate: L.letter_date, authority: L.authority_name, beneficiarySymbol: L.beneficiary_symbol,
+      periodFrom: L.period_from, periodTo: L.period_to, totalEntitlement: L.total_entitlement, appealDeadline: L.appeal_deadline, submittedAt: L.submitted_at,
+      createdAt: L.created_at, note: L.note, summaries, warnings,
+      reports: reportsOut,
+      unmatched: unmatched.map((it) => ({ symbol: it.symbol, name: it.name, framework: it.framework, statusType: it.status_type, ministry: it.payment_total })),
+      unmatchedTotal: r2(unmatched.reduce((s, it) => s + (Number(it.payment_total) || 0), 0)),
+    });
+  }
+  // דוחות הלקוח שאין להם פריטים באף מכתב — כדי שיהיה ברור מה עוד חסר
+  const covered = new Set(out.flatMap((l) => l.reports.map((r) => r.reportId)));
+  const uncovered = reports.filter((r) => !covered.has(r.id)).map((r) => ({ reportId: r.id, label: `${r.auth_name && r.auth_name !== client.name ? r.auth_name + ' — ' : ''}${reportLabel(r.framework, r.program)}`, hasFinalFile: !!r.final_file_at }));
+  res.json({ letters: out, uncovered, thresholds: { pct: SIGNIFICANT_PCT, abs: SIGNIFICANT_ABS } });
+}));
+
+/* ---------- הקובץ המקורי ---------- */
+router.get('/entitlement-letters/:id/pdf', ah(async (req, res) => {
+  const db = getDB();
+  const id = parseInt(req.params.id);
+  const L = await db.prepare('SELECT filename FROM entitlement_letters WHERE id = ?').get(id);
+  const b = await db.prepare('SELECT data FROM entitlement_letter_blobs WHERE letter_id = ?').get(id);
+  if (!L || !b) return res.status(404).json({ error: 'מכתב לא נמצא' });
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Content-Disposition', `inline; filename="letter_${id}.pdf"; filename*=UTF-8''${encodeURIComponent(L.filename || 'letter.pdf')}`);
+  res.send(Buffer.isBuffer(b.data) ? b.data : Buffer.from(b.data));
+}));
+
+/* ---------- מחיקת מכתב ---------- */
+router.delete('/entitlement-letters/:id', ah(async (req, res) => {
+  const db = getDB();
+  const id = parseInt(req.params.id);
+  if (!(await db.prepare('SELECT id FROM entitlement_letters WHERE id = ?').get(id))) return res.status(404).json({ error: 'מכתב לא נמצא' });
+  await db.prepare('DELETE FROM entitlement_items WHERE letter_id = ?').run(id);
+  await db.prepare('DELETE FROM entitlement_letter_blobs WHERE letter_id = ?').run(id);
+  await db.prepare('DELETE FROM entitlement_letters WHERE id = ?').run(id);
+  res.json({ ok: true });
+}));
+
+module.exports = router;

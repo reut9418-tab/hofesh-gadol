@@ -54,6 +54,7 @@ initDatabase().then(() => {
   app.use('/api/reports', require('./routes/reports'));
   app.use('/api', require('./routes/costFiles')); // /api/clients/:id/cost-files, /api/cost-files/:id[/route]
   app.use('/api', require('./routes/ledger'));    // /api/reports/:id/ledger[-file], /api/ledger-cards/:id, /api/ledger-files/:id
+  app.use('/api', require('./routes/entitlements')); // שלב 3: /api/clients/:id/entitlement-letters, /api/clients/:id/entitlements, /api/entitlement-letters/:id
 
   // כל נתיב שאינו API — הממשק (SPA fallback), כשקיים build
   if (fs.existsSync(DIST)) {

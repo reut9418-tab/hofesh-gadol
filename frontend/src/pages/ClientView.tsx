@@ -8,6 +8,7 @@ import {
 } from '../api';
 import CostReportsPanel from './CostReports';
 import ManagePanel from './ManagePanel';
+import EntitlementSection from './EntitlementSection';
 import type { Nav } from '../App';
 
 const FRAMEWORKS = [
@@ -235,6 +236,9 @@ export default function ClientView({ clientId, go }: { clientId: number; go: (n:
 
       {/* המלצות ניוד עובדים בין פרויקטים (15 יום ↔ הרחבה) */}
       <CrossMovesPanel clientId={clientId} onApplied={load} go={go} />
+
+      {/* שלב 3 — מכתב הזכאות של המשרד מול הדוח הסופי שהועלה בשלב 2 (רעות 14.12.2026) */}
+      <EntitlementSection clientId={clientId} />
 
       {/* דוחות ישנים שנפתחו ישירות תחת הלקוח (ללא רשות) — פתיחת דוחות חדשים נעשית תחת רשות בלבד */}
       {client.directReports.length > 0 && (

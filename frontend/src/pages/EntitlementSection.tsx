@@ -1,0 +1,252 @@
+import { Fragment, useEffect, useRef, useState } from 'react';
+import { T } from '../theme';
+import { btn, card } from '../ui';
+import { getEntitlements, uploadEntitlementLetter, deleteEntitlementLetter, entitlementLetterPdfUrl, EntitlementsData, EntitlementLetter, EntitlementReport, EntitlementRow } from '../api';
+
+/* שלב 3 — מכתבי זכאות של משרד החינוך (רעות 14.12.2026):
+   מעלים את מכתב הזכאות (PDF) ברמת הלקוח; המערכת מפרקת אותו למוסדות, משייכת
+   לדוחות, ומשווה את "סה"כ לתשלום בתוספת גמישות" שאישר המשרד לאותה שורה
+   בדוח הסופי שהועלה בשלב 2. אומדן המערכת לא משמש להשוואה. */
+const fmt = (n: number | null | undefined, d = 0) =>
+  n == null ? '—' : n.toLocaleString('he-IL', { minimumFractionDigits: d, maximumFractionDigits: d });
+const dateHe = (s: string | null | undefined) => (s ? new Date(s).toLocaleDateString('he-IL') : '—');
+const BASKET_HE: Record<string, string> = {
+  instruction: 'שכר צוות / מובילות', coordinator: 'שכר רכזים', deputy: 'שכר סגני רכזים', enrichment: 'העשרה', security: 'אבטחה',
+  breakfast: 'ארוחת בוקר', scholarships: 'מלגות להורים', activity_total: 'סה"כ הוצאות לפעילות', management: 'ניהול ותפעול', overhead: 'תקורה 7%', total: 'סה"כ',
+};
+const BASKET_ORDER = ['instruction', 'coordinator', 'deputy', 'enrichment', 'security', 'breakfast', 'scholarships', 'activity_total', 'management', 'overhead', 'total'];
+
+function DiffCell({ diff, pct, significant }: { diff: number | null; pct: number | null; significant: boolean }) {
+  if (diff == null) return <span style={{ color: T.inkSoft }}>—</span>;
+  const color = Math.abs(diff) < 1 ? T.green : significant ? T.red : T.amber;
+  return <span style={{ color, fontWeight: significant ? 700 : 500 }}>{diff > 0 ? '+' : ''}{fmt(diff)}{pct != null ? ` (${pct > 0 ? '+' : ''}${fmt(pct, 1)}%)` : ''}</span>;
+}
+
+function RowDetail({ r }: { r: EntitlementRow }) {
+  const keys = BASKET_ORDER.filter((k) => r.baskets[k]);
+  return (
+    <div style={{ background: T.paper, borderRadius: 8, padding: '8px 12px', margin: '2px 0 8px', fontSize: 11.5 }}>
+      <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', marginBottom: 6, color: T.inkSoft }}>
+        <span>ילדים — דיווח הרשות: <b style={{ color: T.ink }}>{fmt(r.kids.reported)}</b></span>
+        <span>ממוצע בקרה: <b style={{ color: r.kids.control != null && r.kids.reported != null && r.kids.control < r.kids.reported ? T.red : T.ink }}>{fmt(r.kids.control)}</b></span>
+        <span>תוקצב (הנמוך): <b style={{ color: T.ink }}>{fmt(r.kids.eligible)}</b></span>
+        {r.kids.ours != null && <span>אצלנו בדוח: <b style={{ color: T.ink }}>{fmt(r.kids.ours)}</b></span>}
+        {r.staffingOk === 0 && <span style={{ color: T.red, fontWeight: 600 }}>איוש משרות לא תקין</span>}
+        {r.stateShare != null && <span>שיעור השתתפות המדינה: <b style={{ color: T.ink }}>{fmt(r.stateShare, 2)}%</b></span>}
+        {r.flexAddition != null && <span>תוספת גמישות: <b style={{ color: T.ink }}>₪{fmt(r.flexAddition)}</b></span>}
+      </div>
+      {keys.length > 0 && (
+        <table style={{ borderCollapse: 'collapse', width: '100%' }}>
+          <thead><tr style={{ color: T.inkSoft, textAlign: 'right' }}>
+            <th style={{ padding: '3px 6px', fontWeight: 600 }}>סל</th>
+            <th style={{ padding: '3px 6px', fontWeight: 600 }}>ביצוע שדווח</th>
+            <th style={{ padding: '3px 6px', fontWeight: 600 }}>תקציב נורמטיבי</th>
+            <th style={{ padding: '3px 6px', fontWeight: 600 }}>% ביצוע</th>
+            <th style={{ padding: '3px 6px', fontWeight: 600 }}>הסכום המוכר</th>
+            <th style={{ padding: '3px 6px', fontWeight: 600 }}>לא מוכר</th>
+          </tr></thead>
+          <tbody>
+            {keys.map((k) => {
+              const b = r.baskets[k];
+              const cut = b.actual != null && b.recognized != null ? b.actual - b.recognized : null;
+              const bold = k === 'total' || k === 'activity_total';
+              return (
+                <tr key={k} style={{ borderTop: `1px solid ${T.line}`, fontWeight: bold ? 700 : 400 }}>
+                  <td style={{ padding: '3px 6px' }}>{BASKET_HE[k] || k}</td>
+                  <td style={{ padding: '3px 6px' }}>{b.actual != null ? '₪' + fmt(b.actual) : '—'}</td>
+                  <td style={{ padding: '3px 6px' }}>{b.normative != null ? '₪' + fmt(b.normative) : '—'}</td>
+                  <td style={{ padding: '3px 6px', color: b.pct != null && b.pct > 100 ? T.amber : T.ink }}>{b.pct != null ? fmt(b.pct) + '%' : '—'}</td>
+                  <td style={{ padding: '3px 6px' }}>{b.recognized != null ? '₪' + fmt(b.recognized) : '—'}</td>
+                  <td style={{ padding: '3px 6px', color: cut && cut > 1 ? T.red : T.inkSoft }}>{cut != null && cut > 1 ? '₪' + fmt(cut) : '—'}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      )}
+      <div style={{ color: T.inkSoft, marginTop: 6 }}>
+        סה"כ נטו במכתב: ביצוע ₪{fmt(r.netActual)} · תקציב ₪{fmt(r.netNormative)}
+        {r.ministryAides > 0 || r.oursAides > 0 ? ` · תוספת סייעות: משרד ₪${fmt(r.ministryAides)} / אצלנו ₪${fmt(r.oursAides)}` : ''}
+      </div>
+    </div>
+  );
+}
+
+function ReportCompare({ rep }: { rep: EntitlementReport }) {
+  const [open, setOpen] = useState<Set<number>>(new Set());
+  const toggle = (id: number) => setOpen((p) => { const n = new Set(p); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  const t = rep.totals;
+  const sig = rep.rows.filter((r) => r.significant).length;
+  return (
+    <div style={{ border: `1px solid ${T.line}`, borderRadius: 8, padding: '10px 12px' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 8 }}>
+        <span style={{ fontWeight: 700, fontSize: 13.5 }}>{rep.label}</span>
+        <span style={{ fontSize: 11.5, color: T.inkSoft }}>{rep.rows.length} {rep.framework === 'gardens' ? 'שורת גנים במרוכז' : 'מוסדות במכתב'}</span>
+        {!rep.hasFinalFile && (
+          <span style={{ fontSize: 11.5, color: T.amber, background: T.amberBg, borderRadius: 6, padding: '2px 8px' }}
+            title="הסכום שלנו נלקח מקובץ המשרד השמור (שחושב באקסל), לא מהעלאת 'דוח ביצוע סופי' בשלב 2">בלי דוח סופי בשלב 2</span>
+        )}
+        {sig > 0 && <span style={{ fontSize: 11.5, color: T.red, background: T.redBg, borderRadius: 6, padding: '2px 8px' }}>{sig} פערים משמעותיים</span>}
+        <span style={{ marginInlineStart: 'auto', fontSize: 12.5 }}>
+          משרד <b>₪{fmt(t.ministry)}</b> · אצלנו <b>₪{fmt(t.ours)}</b> · פער <DiffCell diff={t.diff} pct={t.ours ? Math.round((t.diff / t.ours) * 1000) / 10 : null} significant={Math.abs(t.diff) > 500} />
+        </span>
+      </div>
+      <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
+        <thead>
+          <tr style={{ textAlign: 'right', color: T.inkSoft, fontSize: 11 }}>
+            <th style={{ padding: '5px 6px', fontWeight: 600 }}>סמל</th>
+            <th style={{ padding: '5px 6px', fontWeight: 600 }}>מוסד</th>
+            <th style={{ padding: '5px 6px', fontWeight: 600 }} title='"סה"כ לתשלום בתוספת גמישות 25%" במכתב המשרד'>אושר במכתב</th>
+            <th style={{ padding: '5px 6px', fontWeight: 600 }} title="אותה שורה בדוח הסופי שהועלה בשלב 2">הדוח שלנו</th>
+            <th style={{ padding: '5px 6px', fontWeight: 600 }}>פער (משרד − שלנו)</th>
+            <th style={{ padding: '5px 6px', fontWeight: 600 }}>ילדים: דיווח / בקרה</th>
+            <th style={{ padding: '5px 6px', fontWeight: 600, width: 60 }}></th>
+          </tr>
+        </thead>
+        <tbody>
+          {rep.rows.map((r) => (
+            <Fragment key={r.itemId}>
+              <tr style={{ borderTop: `1px solid ${T.line}`, background: r.significant ? T.redBg + '66' : undefined }}>
+                <td style={{ padding: '5px 6px', direction: 'ltr', textAlign: 'right', color: T.inkSoft }}>{r.symbol || '—'}</td>
+                <td style={{ padding: '5px 6px', fontWeight: 600 }}>{r.name || '—'}{r.statusType ? <span style={{ fontWeight: 400, color: T.inkSoft, fontSize: 11 }}> · {r.statusType}</span> : null}</td>
+                <td style={{ padding: '5px 6px' }}>₪{fmt(r.ministry)}{r.ministryAides > 0 ? <span style={{ color: T.inkSoft, fontSize: 11 }}> +₪{fmt(r.ministryAides)} סייעות</span> : null}</td>
+                <td style={{ padding: '5px 6px' }}>{r.ours != null ? '₪' + fmt(r.ours) : <span style={{ color: T.amber }} title="אין לשורה זו סכום לתשלום בדוח שלנו">אין נתון</span>}</td>
+                <td style={{ padding: '5px 6px' }}><DiffCell diff={r.diff} pct={r.pct} significant={r.significant} /></td>
+                <td style={{ padding: '5px 6px', color: r.kids.control != null && r.kids.reported != null && r.kids.control < r.kids.reported ? T.red : T.inkSoft }}>
+                  {fmt(r.kids.reported)} / {fmt(r.kids.control)}
+                </td>
+                <td style={{ padding: '5px 6px' }}>
+                  <button onClick={() => toggle(r.itemId)} style={{ border: 'none', background: 'none', cursor: 'pointer', fontSize: 11.5, color: T.inkSoft, textDecoration: 'underline', fontFamily: 'inherit', padding: 0 }}>
+                    {open.has(r.itemId) ? 'הסתרה' : 'פירוט'}
+                  </button>
+                </td>
+              </tr>
+              {open.has(r.itemId) && (
+                <tr><td colSpan={7} style={{ padding: '0 6px' }}><RowDetail r={r} /></td></tr>
+              )}
+            </Fragment>
+          ))}
+        </tbody>
+      </table>
+      {rep.notInLetter.length > 0 && (
+        <div style={{ fontSize: 11.5, color: T.amber, marginTop: 8 }}>
+          ⚠ {rep.notInLetter.length} מוסדות שיש לנו בדוח ואינם במכתב: {rep.notInLetter.map((i) => `${i.name || ''} (${i.symbol})`).join(', ')}
+        </div>
+      )}
+      {t.missingOurs > 0 && (
+        <div style={{ fontSize: 11.5, color: T.amber, marginTop: 6 }}>
+          ⚠ ב-{t.missingOurs} מוסדות אין לנו סכום לתשלום בדוח — צריך להעלות את הדוח הסופי (שלב 2) כדי להשוות.
+        </div>
+      )}
+    </div>
+  );
+}
+
+function LetterCard({ L, onDeleted }: { L: EntitlementLetter; onDeleted: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const advance = L.summaries.reduce((s, x) => s + (x.amounts?.advance || 0), 0);
+  const completion = L.summaries.reduce((s, x) => s + (x.amounts?.completion || 0), 0);
+  const final = L.summaries.reduce((s, x) => s + (x.amounts?.final || 0), 0);
+  const appealSoon = L.appealDeadline && (new Date(L.appealDeadline).getTime() - Date.now()) < 14 * 86400000;
+  return (
+    <div style={{ display: 'grid', gap: 10 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', background: T.tealSoft, borderRadius: 8, padding: '10px 14px' }}>
+        <span style={{ fontWeight: 700, fontSize: 14 }}>📨 מכתב זכאות — {L.authority || L.filename}</span>
+        <span style={{ fontSize: 12, color: T.inkSoft }}>מיום {dateHe(L.letterDate)} · תקופה {dateHe(L.periodFrom)}–{dateHe(L.periodTo)}</span>
+        <span style={{ fontSize: 13 }}>זכאות סופית לרשות: <b>₪{fmt(L.totalEntitlement)}</b></span>
+        {L.appealDeadline && (
+          <span style={{ fontSize: 12, color: appealSoon ? T.red : T.inkSoft, fontWeight: appealSoon ? 700 : 400 }}>ערעור עד {dateHe(L.appealDeadline)}</span>
+        )}
+        <a href={entitlementLetterPdfUrl(L.id)} target="_blank" rel="noreferrer" style={{ fontSize: 12, color: T.teal, marginInlineStart: 'auto' }}>פתיחת ה-PDF</a>
+        <button disabled={busy} title="מחיקת המכתב מהמערכת" onClick={async () => {
+          if (!window.confirm(`למחוק את מכתב הזכאות "${L.filename}"?`)) return;
+          setBusy(true);
+          try { await deleteEntitlementLetter(L.id); onDeleted(); } finally { setBusy(false); }
+        }} style={{ border: 'none', background: 'transparent', color: T.red, cursor: 'pointer', fontSize: 14, fontWeight: 700, padding: 0 }}>✕</button>
+      </div>
+      {L.summaries.length > 0 && (
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(150px,1fr))', gap: 8 }}>
+          {[
+            { l: 'זכאות סופית (לרשות)', v: final },
+            { l: 'מקדמה ששולמה (40%)', v: advance },
+            { l: 'השלמת מקדמה', v: completion },
+            { l: 'יתרה אחרי המקדמה וההשלמה', v: final - advance - completion },
+          ].map((m, i) => (
+            <div key={i} style={{ background: T.paper, borderRadius: 8, padding: '8px 12px' }}>
+              <div style={{ fontSize: 11, color: T.inkSoft }}>{m.l}</div>
+              <div style={{ fontSize: 15, fontWeight: 700 }}>₪{fmt(m.v)}</div>
+            </div>
+          ))}
+        </div>
+      )}
+      {L.summaries.length > 0 && (
+        <table style={{ borderCollapse: 'collapse', fontSize: 11.5, maxWidth: 760 }}>
+          <thead><tr style={{ color: T.inkSoft, textAlign: 'right' }}>
+            <th style={{ padding: '3px 8px', fontWeight: 600 }}>מעמד</th><th style={{ padding: '3px 8px', fontWeight: 600 }}>זכאות מקורית</th><th style={{ padding: '3px 8px', fontWeight: 600 }}>מקדמה</th>
+            <th style={{ padding: '3px 8px', fontWeight: 600 }}>לפי בקרה</th><th style={{ padding: '3px 8px', fontWeight: 600 }}>לפי דוח ביצוע</th><th style={{ padding: '3px 8px', fontWeight: 600 }}>סופית</th><th style={{ padding: '3px 8px', fontWeight: 600 }}>השלמה</th>
+          </tr></thead>
+          <tbody>{L.summaries.filter((s) => s.amounts).map((s) => (
+            <tr key={s.status} style={{ borderTop: `1px solid ${T.line}` }}>
+              <td style={{ padding: '3px 8px', fontWeight: 600 }}>{s.status}</td>
+              {['original', 'advance', 'byControl', 'byReport', 'final', 'completion'].map((k) => <td key={k} style={{ padding: '3px 8px' }}>₪{fmt(s.amounts?.[k] ?? null)}</td>)}
+            </tr>
+          ))}</tbody>
+        </table>
+      )}
+      {L.warnings.length > 0 && <div style={{ fontSize: 11.5, color: T.amber }}>⚠ {L.warnings.join(' · ')}</div>}
+      {L.reports.length === 0 && <div style={{ fontSize: 12.5, color: T.amber }}>לא נמצאו דוחות של הלקוח שמתאימים למוסדות במכתב (לפי מסגרת, תקופה וסמל).</div>}
+      {L.reports.map((rep) => <ReportCompare key={rep.reportId} rep={rep} />)}
+      {L.unmatched.length > 0 && (
+        <div style={{ fontSize: 11.5, color: T.inkSoft, background: T.paper, borderRadius: 8, padding: '8px 12px' }}>
+          {L.unmatched.length} מוסדות במכתב שאינם בדוחות שלנו (סה"כ ₪{fmt(L.unmatchedTotal)}) — כנראה מפעילים אחרים ברשות:{' '}
+          {L.unmatched.slice(0, 12).map((u) => `${u.symbol || u.name}`).join(', ')}{L.unmatched.length > 12 ? ` ועוד ${L.unmatched.length - 12}` : ''}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default function EntitlementSection({ clientId }: { clientId: number }) {
+  const [data, setData] = useState<EntitlementsData | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const load = () => getEntitlements(clientId).then(setData).catch(() => setData(null));
+  useEffect(() => { load(); }, [clientId]);
+
+  const onPick = async (files: FileList | null) => {
+    if (!files || !files[0]) return;
+    setBusy(true); setMsg('קורא את המכתב…');
+    try {
+      const r = await uploadEntitlementLetter(clientId, files[0]);
+      setMsg(`✓ נקלט: ${r.items} מוסדות, ${r.assigned} שויכו לדוחות${r.authority ? ` · ${r.authority}` : ''}${r.warnings?.length ? ` · ⚠ ${r.warnings.join(' · ')}` : ''}`);
+      await load();
+    } catch (e: any) { setMsg(e?.response?.data?.error || 'העלאת המכתב נכשלה.'); }
+    finally { setBusy(false); if (inputRef.current) inputRef.current.value = ''; }
+  };
+
+  return (
+    <section style={card}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 6 }}>
+        <span style={{ fontWeight: 700, fontSize: 15 }}>שלב 3 — מכתבי זכאות</span>
+        <span style={{ fontSize: 12, color: T.inkSoft }}>מכתב הזכאות של משרד החינוך מול הדוח הסופי שהועלה בשלב 2 — לכל מוסד.</span>
+        <input ref={inputRef} type="file" accept=".pdf" style={{ display: 'none' }} onChange={(e) => onPick(e.target.files)} />
+        <button onClick={() => inputRef.current?.click()} disabled={busy} style={{ ...btn('primary'), marginInlineStart: 'auto', opacity: busy ? 0.6 : 1 }}>
+          ⬆ העלאת מכתב זכאות (PDF)
+        </button>
+      </div>
+      {msg && <div style={{ fontSize: 12.5, color: msg.startsWith('✓') ? T.green : T.amber, marginBottom: 8 }}>{msg}</div>}
+      {data && data.letters.length === 0 && (
+        <div style={{ fontSize: 13, color: T.inkSoft }}>עוד לא הועלה מכתב זכאות ללקוח זה. כשהמכתב מהמשרד מגיע — מעלים אותו כאן, וההשוואה לדוחות נבנית לבד.</div>
+      )}
+      <div style={{ display: 'grid', gap: 16 }}>
+        {data?.letters.map((L) => <LetterCard key={L.id} L={L} onDeleted={load} />)}
+      </div>
+      {data && data.letters.length > 0 && data.uncovered.length > 0 && (
+        <div style={{ fontSize: 11.5, color: T.inkSoft, marginTop: 10 }}>
+          דוחות בלי מכתב זכאות עדיין: {data.uncovered.map((u) => u.label).join(' · ')}
+        </div>
+      )}
+    </section>
+  );
+}

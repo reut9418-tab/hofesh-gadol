@@ -238,6 +238,31 @@ async function migrate(db) {
     refs TEXT, details TEXT, debit REAL DEFAULT 0, credit REAL DEFAULT 0, symbol_override TEXT
   )`);
   await db.exec('CREATE INDEX IF NOT EXISTS ledger_card_tx_card ON ledger_card_tx (card_id)');
+  // שלב 3 — מכתבי זכאות של משרד החינוך (רעות 14.12.2026): המכתב, הפריטים
+  // לפי מוסד/גנים במרוכז (עם "סה"כ לתשלום בתוספת גמישות"), והקובץ המקורי
+  // ב-Postgres REAL הוא float4 (6-7 ספרות) — סכומים של מיליונים מאבדים אגורות
+  const NUM = pg ? 'DOUBLE PRECISION' : 'REAL';
+  await db.exec(`CREATE TABLE IF NOT EXISTS entitlement_letters (
+    ${pg ? 'id SERIAL PRIMARY KEY' : 'id INTEGER PRIMARY KEY AUTOINCREMENT'}, client_id INTEGER NOT NULL, authority_id INTEGER,
+    filename TEXT, letter_date TEXT, authority_name TEXT, beneficiary_symbol TEXT, period_from TEXT, period_to TEXT,
+    total_entitlement ${NUM}, appeal_deadline TEXT, submitted_at TEXT, summaries TEXT, warnings TEXT, note TEXT,
+    ${pg ? 'created_at timestamptz DEFAULT now()' : "created_at TEXT DEFAULT (datetime('now'))"}
+  )`);
+  await db.exec(`CREATE TABLE IF NOT EXISTS entitlement_items (
+    ${pg ? 'id SERIAL PRIMARY KEY' : 'id INTEGER PRIMARY KEY AUTOINCREMENT'}, letter_id INTEGER NOT NULL, report_id INTEGER,
+    framework TEXT, status_type TEXT, symbol TEXT, name TEXT, days INTEGER, staffing_ok INTEGER,
+    kids_reported ${NUM}, kids_control ${NUM}, kids_eligible ${NUM}, net_actual ${NUM}, net_normative ${NUM}, flex_addition ${NUM}, state_share ${NUM},
+    payment_total ${NUM}, payment_aides ${NUM}, baskets TEXT
+  )`);
+  await db.exec('CREATE INDEX IF NOT EXISTS entitlement_items_letter ON entitlement_items (letter_id)');
+  // הטבלאות שנוצרו לפני התיקון (14.12) עם REAL — מומרות (אידמפוטנטי)
+  if (pg) {
+    for (const c of ['kids_reported', 'kids_control', 'kids_eligible', 'net_actual', 'net_normative', 'flex_addition', 'state_share', 'payment_total', 'payment_aides']) {
+      try { await db.exec(`ALTER TABLE entitlement_items ALTER COLUMN ${c} TYPE DOUBLE PRECISION`); } catch { /* כבר הומר */ }
+    }
+    try { await db.exec('ALTER TABLE entitlement_letters ALTER COLUMN total_entitlement TYPE DOUBLE PRECISION'); } catch { /* כבר הומר */ }
+  }
+  await db.exec(`CREATE TABLE IF NOT EXISTS entitlement_letter_blobs (letter_id INTEGER PRIMARY KEY, data ${pg ? 'BYTEA' : 'BLOB'})`);
   // נגזרות קובץ המשרד (מוסדות, שיוכי עובדים, הוצאות...) כ-JSON — כדי לא
   // לפענח מחדש את הקובץ אחרי כל אתחול (lib/fileMetaStore.js)
   await db.exec(`CREATE TABLE IF NOT EXISTS report_file_meta (

@@ -193,4 +193,4 @@ async function parseLedgerPdf(buf, opts = {}) {
 
 const isPdfBuffer = (buf) => Buffer.isBuffer(buf) && buf.slice(0, 5).toString('latin1') === '%PDF-';
 
-module.exports = { parseLedgerPdf, isPdfBuffer };
+module.exports = { parseLedgerPdf, isPdfBuffer, pdfLines };
