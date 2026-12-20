@@ -272,7 +272,7 @@ async function migrate(db) {
   }
   await db.exec(`CREATE TABLE IF NOT EXISTS entitlement_letter_blobs (letter_id INTEGER PRIMARY KEY, data ${pg ? 'BYTEA' : 'BLOB'})`);
   // אבטחה: RLS דולק בכל הטבלאות (שער הרגרסיה בודק); השרת מתחבר כבעלים ולכן אינו מושפע
-  if (pg) for (const t of ['entitlement_letters', 'entitlement_items', 'entitlement_letter_blobs']) { try { await db.exec(`ALTER TABLE ${t} ENABLE ROW LEVEL SECURITY`); } catch { /* כבר דולק */ } }
+  if (pg) for (const t of ['entitlement_letters', 'entitlement_items', 'entitlement_letter_blobs', 'mitar_snapshots']) { try { await db.exec(`ALTER TABLE ${t} ENABLE ROW LEVEL SECURITY`); } catch { /* כבר דולק */ } }
   // נגזרות קובץ המשרד (מוסדות, שיוכי עובדים, הוצאות...) כ-JSON — כדי לא
   // לפענח מחדש את הקובץ אחרי כל אתחול (lib/fileMetaStore.js)
   await db.exec(`CREATE TABLE IF NOT EXISTS report_file_meta (
