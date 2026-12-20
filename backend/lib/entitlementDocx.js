@@ -1,6 +1,21 @@
 /* מכתב ללקוח על מכתב הזכאות של משרד החינוך — קובץ Word (docx) שניתן לעריכה.
    נבנה ישירות כ-OOXML עם jszip (בלי ספרייה נוספת); כל הפסקאות והטבלאות מימין לשמאל. */
 const JSZip = require('jszip');
+const path = require('path');
+const fs = require('fs');
+
+/* לוגו המשרד (גוטליב את ביטון, כתום-אפור) — מוטמע בראש המכתב */
+const LOGO_PATH = path.join(__dirname, '..', 'assets', 'gebm-logo.png');
+const LOGO_PX = { w: 548, h: 620 };
+const LOGO_CM = 2.4; // גובה הלוגו בס"מ
+function logoDrawing() {
+  const cy = Math.round(LOGO_CM * 360000), cx = Math.round(cy * LOGO_PX.w / LOGO_PX.h);
+  return `<w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${cx}" cy="${cy}"/><wp:docPr id="1" name="לוגו"/>` +
+    `<a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">` +
+    `<pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr id="1" name="logo.png"/><pic:cNvPicPr/></pic:nvPicPr>` +
+    `<pic:blipFill><a:blip r:embed="rIdLogo"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>` +
+    `<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>`;
+}
 
 const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const fmt = (n) => (n == null || Number.isNaN(Number(n)) ? '—' : Math.round(Number(n)).toLocaleString('he-IL'));
@@ -30,7 +45,7 @@ function para(runs, opts = {}) {
   // סדר האלמנטים ב-pPr מחייב לפי הסכמה (numPr, pBdr, shd, bidi, spacing, jc) — אחרת Word מתעלם מ-bidi והמכתב יוצא משמאל לימין
   const pp = [];
   if (opts.bullet) pp.push('<w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>');
-  if (opts.border) pp.push('<w:pBdr><w:bottom w:val="single" w:sz="6" w:space="4" w:color="1F6F78"/></w:pBdr>');
+  if (opts.border) pp.push('<w:pBdr><w:bottom w:val="single" w:sz="6" w:space="4" w:color="E07B1A"/></w:pBdr>');
   if (opts.shade) pp.push(`<w:shd w:val="clear" w:color="auto" w:fill="${opts.shade}"/>`);
   pp.push('<w:bidi/>');
   pp.push(`<w:spacing w:before="${opts.before ?? 0}" w:after="${opts.after ?? 120}" w:line="276" w:lineRule="auto"/>`);
@@ -73,14 +88,15 @@ function buildBody(client, L, uncovered) {
   const who = L.authority && client.name && !client.name.includes(L.authority) ? `${client.name} — ${L.authority}` : client.name;
   const n0 = (v) => Number(v) || 0;
   const parts = [];
-  parts.push(para([{ text: 'גוטליב את ביטון, רו"ח', bold: true, size: 24, color: '1F6F78' }, { text: `   ·   ${today}`, size: 20, color: '667085' }], { border: true, after: 240 }));
+  if (fs.existsSync(LOGO_PATH)) parts.push(`<w:p><w:pPr><w:bidi/><w:spacing w:before="0" w:after="60"/><w:jc w:val="left"/></w:pPr>${logoDrawing()}</w:p>`);
+  parts.push(para([{ text: 'גוטליב את ביטון, רו"ח', bold: true, size: 22, color: '4A4440' }, { text: `   ·   ${today}`, size: 20, color: '667085' }], { border: true, after: 240 }));
   parts.push(para([{ text: 'לכבוד: ', bold: true }, { text: who || '' }], { after: 60 }));
   parts.push(para([{ text: 'הנדון: ', bold: true }, { text: `תוכנית החופש הגדול — מכתב הזכאות של משרד החינוך${L.authority ? ` — ${L.authority}` : ''}`, bold: true }], { after: 200 }));
   parts.push(para('שלום רב,'));
   parts.push(para(`${L.letterDate ? `בתאריך ${heDate(L.letterDate)} ` : ''}התקבל מכתב הזכאות של משרד החינוך${L.authority ? ` לרשות ${L.authority}` : ''}${L.submittedAt ? `, בעקבות דוחות הביצוע שהוגשו בתאריך ${heDate(L.submittedAt)}` : ''}. להלן הסכומים שאושרו למוסדות שבהפעלתכם מול התקצוב שצפינו, והסכום לתשלום למפעיל:`));
 
-  const H = ['מעמד', 'שם מסגרת', 'סמל מוסד', 'תקצוב שצפוי להתקבל', 'התקבל לפי מכתב זכאות', 'אבטחה', 'סייעות רשות', 'סייעות רפואיות', 'תקורה', 'הפרש בין צפי למכתב', 'תשלום למפעיל'];
-  const W = [620, 1560, 680, 900, 900, 640, 700, 700, 700, 980, 980]; // 9,360 twips — נכנס לעמוד לאורך
+  const H = ['מעמד', 'שם מסגרת', 'סמל מוסד', 'תקצוב שצפוי להתקבל', 'התקבל לפי מכתב זכאות', 'אבטחה', 'סייעות רשות', 'סייעות רפואיות', 'תקורה', 'הפרש בין צפי למכתב', 'תשלום למפעיל', 'הסבר לפער'];
+  const W = [520, 1200, 600, 780, 780, 540, 600, 600, 600, 820, 820, 1700]; // 9,560 twips — נכנס לעמוד לאורך
   const grand = { ours: 0, ministry: 0, security: 0, authAides: 0, medAides: 0, overhead: 0, diff: 0, pay: 0 };
   const findings = [];
   for (const rep of L.reports || []) {
@@ -100,18 +116,19 @@ function buildBody(client, L, uncovered) {
       const color = diff == null || Math.abs(diff) < 1 ? undefined : diff > 0 ? 'B42318' : '1F7A4D';
       rows.push({ cells: [
         { text: r.statusType || '' },
-        { runs: [{ text: r.name || '—', size: 18 }, ...(r.note ? [{ text: ` — ${r.note}`, size: 16, color: 'B42318' }] : [])] },
+        { runs: [{ text: r.name || '—', size: 18 }, ] },
         { text: r.symbol || '' },
         { text: nis(own), align: 'left' }, { text: nis(ministryOwn), align: 'left' },
         { text: n0(r.security) ? nis(r.security) : '', align: 'left' }, { text: n0(r.authorityAides) ? nis(r.authorityAides) : '', align: 'left' },
         { text: n0(r.ministryAides) ? nis(r.ministryAides) : '', align: 'left' }, { text: n0(r.overhead) ? nis(r.overhead) : '', align: 'left' },
         { text: diff == null ? '—' : Math.abs(diff) < 1 ? '-' : nis(diff), align: 'left', color, bold: !!r.significant },
         { text: pay == null ? '—' : nis(pay), align: 'left', bold: true },
+        { runs: [{ text: diff != null && diff > 1 ? (r.why || '') : (r.note ? '' : ''), size: 15, color: '475467' }] },
       ] });
       if (r.significant && diff > 0) findings.push({ rep, r: { ...r, ours: own, ministry: ministryOwn }, diff });
     }
-    for (const n of rep.notInLetter || []) rows.push({ cells: [{ text: '' }, { text: n.name || '—' }, { text: n.symbol || '' }, { text: nis(n.ours), align: 'left' }, { text: 'לא במכתב', align: 'left', color: 'B42318' }, { text: '' }, { text: '' }, { text: '' }, { text: '' }, { text: '' }, { text: '' }] });
-    rows.push({ total: true, cells: [{ text: 'סה"כ', span: 3 }, { text: nis(t.ours), align: 'left' }, { text: nis(t.ministry), align: 'left' }, { text: t.security ? nis(t.security) : '', align: 'left' }, { text: t.authAides ? nis(t.authAides) : '', align: 'left' }, { text: t.medAides ? nis(t.medAides) : '', align: 'left' }, { text: t.overhead ? nis(t.overhead) : '', align: 'left' }, { text: Math.abs(t.diff) < 2 ? '-' : nis(t.diff), align: 'left', color: t.diff > 0 ? 'B42318' : t.diff < -1 ? '1F7A4D' : undefined }, { text: nis(t.pay), align: 'left' }] });
+    for (const n of rep.notInLetter || []) rows.push({ cells: [{ text: '' }, { text: n.name || '—' }, { text: n.symbol || '' }, { text: nis(n.ours), align: 'left' }, { text: 'לא במכתב', align: 'left', color: 'B42318' }, { text: '' }, { text: '' }, { text: '' }, { text: '' }, { text: '' }, { text: '' }, { text: '' }] });
+    rows.push({ total: true, cells: [{ text: 'סה"כ', span: 3 }, { text: nis(t.ours), align: 'left' }, { text: nis(t.ministry), align: 'left' }, { text: t.security ? nis(t.security) : '', align: 'left' }, { text: t.authAides ? nis(t.authAides) : '', align: 'left' }, { text: t.medAides ? nis(t.medAides) : '', align: 'left' }, { text: t.overhead ? nis(t.overhead) : '', align: 'left' }, { text: Math.abs(t.diff) < 2 ? '-' : nis(t.diff), align: 'left', color: t.diff > 0 ? 'B42318' : t.diff < -1 ? '1F7A4D' : undefined }, { text: nis(t.pay), align: 'left' }, { text: '' }] });
     parts.push(table(rows, W));
     for (const k of Object.keys(grand)) grand[k] += t[k];
   }
@@ -129,7 +146,7 @@ function buildBody(client, L, uncovered) {
   if (findings.length) {
     parts.push(para({ text: 'הערות', bold: true, size: 22, color: '1F6F78' }, { before: 160, after: 60 }));
     for (const f of findings.sort((a, b) => b.diff - a.diff).slice(0, 8)) {
-      parts.push(para([{ text: `${f.r.name}${f.rep.framework !== 'gardens' ? ` (${f.rep.label})` : ` (${f.rep.label})`}: `, bold: true }, { text: `אושר ${nis(f.r.ministry)} מול צפי של ${nis(f.r.ours)} — פחות ${nis(f.diff)}${f.r.note ? `. ${f.r.note}` : ''}.` }], { bullet: true }));
+      parts.push(para([{ text: `${f.r.name}${f.rep.framework !== 'gardens' ? ` (${f.rep.label})` : ` (${f.rep.label})`}: `, bold: true }, { text: `אושר ${nis(f.r.ministry)} מול צפי של ${nis(f.r.ours)} — פחות ${nis(f.diff)}${f.r.why ? `. ${f.r.why}` : ''}.` }], { bullet: true }));
     }
     parts.push(para(`${L.appealDeadline ? `ניתן להגיש ערעור למשרד החינוך עד ${heDate(L.appealDeadline)}. ` : ''}נשמח לסייע בבחינת ערעור ובאיסוף האסמכתאות.`, { before: 60 }));
   }
@@ -145,6 +162,7 @@ const CONTENT_TYPES = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
 <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
 <Default Extension="xml" ContentType="application/xml"/>
+<Default Extension="png" ContentType="image/png"/>
 <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
 <Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>
 <Override PartName="/word/numbering.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/>
@@ -159,6 +177,7 @@ const DOC_RELS = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
 <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering" Target="numbering.xml"/>
 <Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/>
+<Relationship Id="rIdLogo" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/logo.png"/>
 </Relationships>`;
 const STYLES = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
@@ -180,7 +199,7 @@ const SETTINGS = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 async function buildClientLetterDocx(client, letter, uncovered) {
   const body = buildBody(client, letter, uncovered);
   const document = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing">
 <w:body>${body}
 <w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134" w:header="708" w:footer="708" w:gutter="0"/><w:bidi/><w:rtlGutter/></w:sectPr>
 </w:body></w:document>`;
@@ -192,6 +211,7 @@ async function buildClientLetterDocx(client, letter, uncovered) {
   zip.file('word/styles.xml', STYLES);
   zip.file('word/numbering.xml', NUMBERING);
   zip.file('word/settings.xml', SETTINGS);
+  if (fs.existsSync(LOGO_PATH)) zip.file('word/media/logo.png', fs.readFileSync(LOGO_PATH));
   return zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
 }
 

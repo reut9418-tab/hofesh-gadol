@@ -225,4 +225,5 @@ async function parseEntitlementLetter(buf) {
   return out;
 }
 
-module.exports = { parseEntitlementLetter, money };
+const BASKET_HEB = { instruction: 'שכר צוות חינוכי', coordinator: 'רכז', deputy: 'סגן', enrichment: 'העשרה', security: 'אבטחה', breakfast: 'ארוחת בוקר', scholarships: 'מלגות', outdoor: 'פעילות חוץ', ai: 'AI', management: 'ניהול ותפעול', overhead: 'תקורה', parents: 'השתתפות הורים' };
+module.exports = { parseEntitlementLetter, money, BASKET_HEB };

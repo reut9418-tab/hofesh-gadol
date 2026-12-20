@@ -10,7 +10,24 @@ const { getDB } = require('../db');
 const { buildClientLetterDocx } = require('../lib/entitlementDocx');
 const { costDataForReport } = require('../lib/reportCosts');
 const { aideTypeForPayer } = require('../lib/fillMinistry');
-const { parseEntitlementLetter } = require('../lib/entitlementLetter');
+const { parseEntitlementLetter, BASKET_HEB } = require('../lib/entitlementLetter');
+
+/* הסבר קצר ללקוח למה המשרד אישר פחות: בקרת שטח (ילדים), הוצאות מעל הנורמטיבי שלא הוכרו, איוש, או הערת המשרד */
+function explainShortfall(it, baskets, ours, ministry) {
+  if (it.note) return it.note; // המשרד נימק בעצמו (למשל מכינה מתחת למינימום משתתפים)
+  const parts = [];
+  const rep = Number(it.kids_reported), ctl = Number(it.kids_control), elg = Number(it.kids_eligible);
+  if (rep > 0 && elg > 0 && elg < rep - 0.5) parts.push(`בקרת שטח: לתקצוב ${Math.round(elg)} ילדים מתוך ${Math.round(rep)} שדווחו${ctl > 0 && ctl < rep - 0.5 ? ` (נספרו ${Math.round(ctl)} בבקרה)` : ''}`);
+  else if (rep > 0 && ctl > 0 && ctl < rep - 0.5) parts.push(`בקרת שטח: נספרו ${Math.round(ctl)} ילדים מתוך ${Math.round(rep)} שדווחו`);
+  const over = Object.entries(baskets || {})
+    .filter(([k, v]) => k !== 'total' && k !== 'activity_total' && v && v.actual != null && v.recognized != null && v.actual > v.recognized + 50)
+    .map(([k, v]) => ({ k, amt: Math.round(v.actual - v.recognized) })).sort((a, b) => b.amt - a.amt);
+  const overSum = over.reduce((t, o) => t + o.amt, 0);
+  if (overSum > 0 && (ours == null || overSum > 0.01 * ours)) parts.push(`הוצאות מעל התקציב הנורמטיבי שלא הוכרו (₪${overSum.toLocaleString('he-IL')}): ${over.slice(0, 3).map((o) => `${BASKET_HEB[o.k] || o.k} ₪${o.amt.toLocaleString('he-IL')}`).join(', ')}`);
+  if (it.staffing_ok != null && !Number(it.staffing_ok)) parts.push('איוש משרות לא תקין לפי בקרת המשרד');
+  if (!parts.length && ours != null && ministry != null && ministry < ours) parts.push('המשרד חישב סכום נמוך מהצפי ללא פירוט נוסף במכתב');
+  return parts.join('; ');
+}
 const { isPdfBuffer } = require('../lib/ledgerPdf');
 const { reportLabel } = require('../lib/domain');
 
@@ -169,6 +186,7 @@ async function buildEntitlements(db, client, onlyLetterId, withCosts = false) {
           kids: { reported: it.kids_reported, control: it.kids_control, eligible: it.kids_eligible, ours: inst ? inst.children_count : null },
           netActual: it.net_actual, netNormative: it.net_normative, flexAddition: it.flex_addition, stateShare: it.state_share, staffingOk: it.staffing_ok,
           baskets, inSystem: !!inst, operators,
+          why: diff != null && diff < -SIGNIFICANT_ABS ? explainShortfall(it, baskets, ours, ministry) : (it.note || ''),
           security: baskets.security?.recognized ?? null, overhead: baskets.management?.recognized ?? null,
           authorityAides: r2(it.framework === 'gardens' ? authAidesTotal : (authAides.get(String(it.symbol)) || 0)),
         });
