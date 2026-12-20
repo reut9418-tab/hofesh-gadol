@@ -180,12 +180,15 @@ function buildBody(client, L, uncovered, R = DOCX) {
   if (m) {
     const exp = n0(L.mitar.letter && L.mitar.letter.expected);
     const tol = Math.max(500, exp * 0.01);
-    const status = m.total.paid >= exp - tol ? `הסכום שבמכתב הועבר לרשות במלואו${m.total.paid > exp + tol ? ` (ואף מעבר לו — ${nis(m.total.paid - exp)} נוספים)` : ''}.`
-      : m.total.paid <= 0 ? 'ההעברה לרשות טרם בוצעה; נבדוק שוב במהדורה הבאה של מית"ר.'
-      : `הועברו ${nis(m.total.paid)} מתוך ${nis(exp)}; היתרה ${nis(exp - m.total.paid)} טרם הועברה.`;
+    // סכום שמופיע במית"ר = הועבר לרשות (רעות 20.12.2026)
+    const due = m.total.due;
+    const status = due <= 0 ? 'ההעברה לרשות טרם מופיעה במית"ר; נבדוק שוב במהדורה הבאה.'
+      : Math.abs(due - exp) <= tol ? 'הסכום שבמכתב הועבר לרשות במלואו.'
+      : due > exp ? `הסכום שהועבר גבוה מהמכתב ב-${nis(due - exp)}.`
+      : `הסכום שהועבר נמוך מהמכתב ב-${nis(exp - due)}; יש לברר מול הרשות והמשרד.`;
     parts.push(R.para([
       { text: 'בדיקה מול מית"ר (מערכת התשלומים של משרד החינוך)', bold: true },
-      { text: `, מהדורה ${m.edition || ''}: בנושאי החופש הגדול רשומים למוטב ${m.name || ''} ${nis(m.total.due)} "מגיע", מתוכם שולם ${nis(m.total.paid)}. ${status}` },
+      { text: `, מהדורה ${m.edition || ''}: בנושאי החופש הגדול הועברו לרשות ${m.name || ''} ${nis(due)}, לעומת ${nis(exp)} השלמה לפי המכתב. ${status}` },
     ], { before: 120 }));
   }
   if (findings.length) parts.push(R.para(`${L.appealDeadline ? `ניתן להגיש ערעור למשרד החינוך עד ${heDate(L.appealDeadline)}. ` : ''}נשמח לסייע בבחינת ערעור ובאיסוף האסמכתאות.`, { before: 120 }));
