@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useRef, useState } from 'react';
 import { T } from '../theme';
 import { btn, card } from '../ui';
-import { getEntitlements, uploadEntitlementLetter, deleteEntitlementLetter, entitlementLetterPdfUrl, entitlementClientLetterUrl, EntitlementsData, EntitlementLetter, EntitlementReport, EntitlementRow } from '../api';
+import { getEntitlements, uploadEntitlementLetter, deleteEntitlementLetter, entitlementLetterPdfUrl, entitlementClientLetterUrl, getMitar, fetchMitarNow, EntitlementsData, EntitlementLetter, EntitlementReport, EntitlementRow, MitarComparison } from '../api';
 
 /* שלב 3 — מכתבי זכאות של משרד החינוך (רעות 14.12.2026):
    מעלים את מכתב הזכאות (PDF) ברמת הלקוח; המערכת מפרקת אותו למוסדות, משייכת
@@ -142,6 +142,74 @@ function ReportCompare({ rep }: { rep: EntitlementReport }) {
   );
 }
 
+/* מית"ר (רעות 20.12.2026): האם הכסף שבמכתב אכן הגיע — משיכת "ריכוז תשלומים" מהאתר הציבורי לפי סמל המוטב */
+function MitarPanel({ L }: { L: EntitlementLetter }) {
+  const [data, setData] = useState<MitarComparison | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const [code, setCode] = useState(L.beneficiarySymbol || '');
+  const [open, setOpen] = useState(false);
+  useEffect(() => { getMitar(L.id).then(setData).catch(() => setData(null)); }, [L.id]);
+  const pull = async () => {
+    setBusy(true); setErr(null);
+    try { setData(await fetchMitarNow(L.id, code || undefined)); }
+    catch (e: any) { setErr(e?.response?.data?.error || e?.message || 'שגיאה'); }
+    finally { setBusy(false); }
+  };
+  const m = data?.mitar;
+  const exp = data?.letter.expected ?? 0;
+  const paidOk = m ? Math.abs(m.total.paid - exp) <= Math.max(500, exp * 0.01) : false;
+  return (
+    <div style={{ background: T.paper, borderRadius: 8, padding: '8px 12px', display: 'grid', gap: 6 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', fontSize: 12.5 }}>
+        <span style={{ fontWeight: 700 }}>🏦 מית"ר — האם הכסף הגיע?</span>
+        <label style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 12, color: T.inkSoft }}>סמל מוטב
+          <input value={code} onChange={(e) => setCode(e.target.value)} placeholder="מהמכתב" style={{ width: 90, fontSize: 12, padding: '2px 6px', border: `1px solid ${T.line}`, borderRadius: 6 }} />
+        </label>
+        <button disabled={busy || !code} onClick={pull} style={{ ...btn('primary'), fontSize: 12, padding: '4px 10px' }}>{busy ? 'מושך…' : m ? 'משיכה מחדש' : 'משיכה ממית"ר'}</button>
+        {m && <span style={{ fontSize: 11.5, color: T.inkSoft }}>{m.name} · מהדורה {m.edition || '?'} · נמשך {dateHe(m.fetchedAt)}</span>}
+        {m && <button onClick={() => setOpen(!open)} style={{ border: 'none', background: 'transparent', color: T.teal, cursor: 'pointer', fontSize: 12 }}>{open ? 'הסתר פירוט' : 'פירוט לפי נושא'}</button>}
+      </div>
+      {err && <div style={{ fontSize: 12, color: T.red }}>{err}</div>}
+      {!m && !err && <div style={{ fontSize: 11.5, color: T.inkSoft }}>עוד לא נמשך. המהדורה במית"ר מתעדכנת בתחילת כל חודש — אחרי מכתב מ-{dateHe(L.letterDate)} הכסף יופיע במהדורה הבאה.</div>}
+      {m && data && (
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(160px,1fr))', gap: 8 }}>
+          {[
+            { l: 'השלמה לפי המכתב (כולל תוספות, אחרי קיזוז מקדמות)', v: exp },
+            { l: 'מגיע לפי מית"ר (נושאי קיץ)', v: m.total.due, d: data.diffDue },
+            { l: 'שולם בפועל לפי מית"ר', v: m.total.paid, d: data.diffPaid, ok: paidOk },
+          ].map((x, i) => (
+            <div key={i} style={{ background: '#fff', borderRadius: 8, padding: '6px 10px', border: `1px solid ${T.line}` }}>
+              <div style={{ fontSize: 11, color: T.inkSoft }}>{x.l}</div>
+              <div style={{ fontSize: 14, fontWeight: 700 }}>₪{fmt(x.v)}</div>
+              {x.d != null && <div style={{ fontSize: 11, color: x.ok ? T.green : Math.abs(x.d) <= Math.max(500, exp * 0.01) ? T.green : T.red }}>{x.ok ? '✓ הגיע במלואו' : `${x.d > 0 ? '+' : ''}₪${fmt(x.d)} מול המכתב`}</div>}
+            </div>
+          ))}
+        </div>
+      )}
+      {m && open && (
+        <table style={{ borderCollapse: 'collapse', fontSize: 11.5, maxWidth: 820 }}>
+          <thead><tr style={{ color: T.inkSoft, textAlign: 'right' }}>{['נושא', 'חודש תחולה', 'מגיע', 'שולם', 'נותר', 'הערה'].map((h) => <th key={h} style={{ padding: '3px 8px', fontWeight: 600 }}>{h}</th>)}</tr></thead>
+          <tbody>
+            {m.topics.map((t) => (
+              <Fragment key={t.code}>
+                {t.lines.map((ln, i) => (
+                  <tr key={i} style={{ borderTop: `1px solid ${T.line}` }}>
+                    <td style={{ padding: '3px 8px' }}>{i === 0 ? `${t.code} ${t.topic}` : ''}</td><td style={{ padding: '3px 8px' }}>{ln.month}</td>
+                    <td style={{ padding: '3px 8px' }}>₪{fmt(ln.due)}</td><td style={{ padding: '3px 8px' }}>₪{fmt(ln.paid)}</td><td style={{ padding: '3px 8px' }}>₪{fmt(ln.diff)}</td><td style={{ padding: '3px 8px', color: T.inkSoft }}>{ln.note}</td>
+                  </tr>
+                ))}
+                <tr style={{ borderTop: `1px solid ${T.line}`, fontWeight: 700, background: T.tealSoft }}><td style={{ padding: '3px 8px' }}>סה"כ {t.code}</td><td /><td style={{ padding: '3px 8px' }}>₪{fmt(t.due)}</td><td style={{ padding: '3px 8px' }}>₪{fmt(t.paid)}</td><td style={{ padding: '3px 8px' }}>₪{fmt(t.diff)}</td><td /></tr>
+              </Fragment>
+            ))}
+            <tr style={{ borderTop: `2px solid ${T.line}`, fontWeight: 700 }}><td style={{ padding: '3px 8px' }}>סה"כ נושאי קיץ</td><td /><td style={{ padding: '3px 8px' }}>₪{fmt(m.total.due)}</td><td style={{ padding: '3px 8px' }}>₪{fmt(m.total.paid)}</td><td style={{ padding: '3px 8px' }}>₪{fmt(m.total.diff)}</td><td style={{ padding: '3px 8px', color: T.inkSoft, fontWeight: 400 }}>{m.otherCount} שורות אחרות במית"ר אינן נושאי קיץ</td></tr>
+          </tbody>
+        </table>
+      )}
+    </div>
+  );
+}
+
 function LetterCard({ L, clientId, onDeleted }: { L: EntitlementLetter; clientId: number; onDeleted: () => void }) {
   const [busy, setBusy] = useState(false);
   // תשפ"ו: יש שורת 'סה"כ' במכתב (כולל מכינות ותוספות); תשפ"ה: מסכמים את המעמדים
@@ -172,7 +240,7 @@ function LetterCard({ L, clientId, onDeleted }: { L: EntitlementLetter; clientId
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(150px,1fr))', gap: 8 }}>
           {[
             { l: 'זכאות סופית (לרשות)', v: final },
-            { l: 'מקדמה ששולמה (40%)', v: advance },
+            { l: 'מקדמה ששולמה', v: advance },
             { l: 'השלמת מקדמה', v: completion },
             { l: 'יתרה אחרי המקדמה וההשלמה', v: final - advance - completion },
           ].map((m, i) => (
@@ -200,6 +268,7 @@ function LetterCard({ L, clientId, onDeleted }: { L: EntitlementLetter; clientId
       {(L.extras || []).some((e) => (e.final || 0) + (e.completion || 0) !== 0) && (
         <div style={{ fontSize: 11.5, color: T.inkSoft }}>תוספות לזכאות: {(L.extras || []).filter((e) => (e.final || 0) + (e.completion || 0) !== 0).map((e) => `${e.label}: ₪${fmt(e.completion ?? e.final)}`).join(' · ')}</div>
       )}
+      <MitarPanel L={L} />
       {L.warnings.length > 0 && <div style={{ fontSize: 11.5, color: T.amber }}>⚠ {L.warnings.join(' · ')}</div>}
       {L.reports.length === 0 && <div style={{ fontSize: 12.5, color: T.amber }}>לא נמצאו דוחות של הלקוח שמתאימים למוסדות במכתב (לפי מסגרת, תקופה וסמל).</div>}
       {L.reports.map((rep) => <ReportCompare key={rep.reportId} rep={rep} />)}

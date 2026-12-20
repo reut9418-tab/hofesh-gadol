@@ -255,6 +255,12 @@ async function migrate(db) {
     payment_total ${NUM}, payment_aides ${NUM}, baskets TEXT
   )`);
   await db.exec('CREATE INDEX IF NOT EXISTS entitlement_items_letter ON entitlement_items (letter_id)');
+  // מית"ר (רעות 20.12.2026): צילומי "ריכוז תשלומים" למוטב של המכתב — להשוואה האם הכסף הגיע
+  await db.exec(`CREATE TABLE IF NOT EXISTS mitar_snapshots (
+    ${pg ? 'id SERIAL PRIMARY KEY' : 'id INTEGER PRIMARY KEY AUTOINCREMENT'}, letter_id INTEGER NOT NULL, beneficiary TEXT, name TEXT, edition TEXT,
+    rows TEXT, fetched_at TEXT
+  )`);
+  await db.exec('CREATE INDEX IF NOT EXISTS mitar_snapshots_letter ON mitar_snapshots (letter_id)');
   for (const c of ['program TEXT', 'note TEXT', 'kids_detail TEXT']) await add('entitlement_items', c); // תשפ"ו: תקופה לכל מוסד; הערה (אין זכאות); פירוט ילדים רגיל/מיוחד
   await add('entitlement_letters', 'extras TEXT'); // תוספות לזכאות (רכז רשותי, סייעות)
   // הטבלאות שנוצרו לפני התיקון (14.12) עם REAL — מומרות (אידמפוטנטי)

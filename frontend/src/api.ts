@@ -472,5 +472,14 @@ export const uploadEntitlementLetter = async (clientId: number, file: File) => {
 export const deleteEntitlementLetter = (id: number) => api.delete(`/entitlement-letters/${id}`).then((r) => r.data);
 export const entitlementLetterPdfUrl = (id: number) => `${API_BASE}/entitlement-letters/${id}/pdf`;
 export const entitlementClientLetterUrl = (clientId: number, id: number) => `${API_BASE}/clients/${clientId}/entitlement-letters/${id}/client-letter.docx`;
+// מית"ר — ריכוז תשלומים למוטב של המכתב מול הזכאות במכתב
+export type MitarTopic = { code: string; topic: string; due: number; paid: number; diff: number; lines: { code: string; topic: string; month: string; due: number; paid: number; diff: number; note: string }[] };
+export type MitarComparison = {
+  letter: { final: number; advance: number; completion: number; extrasCompletion: number; expected: number };
+  mitar: { id: number; beneficiary: string; name: string; edition: string | null; fetchedAt: string; topics: MitarTopic[]; total: { due: number; paid: number; diff: number }; otherCount: number } | null;
+  diffDue?: number; diffPaid?: number;
+};
+export const getMitar = (letterId: number): Promise<MitarComparison> => api.get(`/entitlement-letters/${letterId}/mitar`).then((r) => r.data);
+export const fetchMitarNow = async (letterId: number, beneficiary?: string): Promise<MitarComparison> => { await wakeServer(); return api.post(`/entitlement-letters/${letterId}/mitar`, { beneficiary }).then((r) => r.data); };
 
 export default api;

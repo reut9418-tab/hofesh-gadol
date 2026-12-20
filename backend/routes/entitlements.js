@@ -11,6 +11,7 @@ const { buildClientLetterDocx } = require('../lib/entitlementDocx');
 const { costDataForReport } = require('../lib/reportCosts');
 const { aideTypeForPayer } = require('../lib/fillMinistry');
 const { parseEntitlementLetter, BASKET_HEB } = require('../lib/entitlementLetter');
+const { fetchMitar, summarizeSummer } = require('../lib/mitar');
 
 /* הסבר קצר ללקוח למה המשרד אישר פחות: בקרת שטח (ילדים), הוצאות מעל הנורמטיבי שלא הוכרו, איוש, או הערת המשרד */
 function explainShortfall(it, baskets, ours, ministry) {
@@ -284,12 +285,57 @@ router.get('/entitlement-letters/:id/pdf', ah(async (req, res) => {
 }));
 
 /* ---------- מחיקת מכתב ---------- */
+/* מית"ר מול המכתב: מה המשרד רושם כמגיע/שולם בנושאי הקיץ למוטב, מול הזכאות הסופית, המקדמות וההשלמה במכתב */
+function mitarComparison(L, snap) {
+  const summaries = (() => { try { return JSON.parse(L.summaries || '[]'); } catch { return []; } })();
+  const extras = (() => { try { return JSON.parse(L.extras || '[]'); } catch { return []; } })();
+  const tot = summaries.find((s) => s.status === 'סה"כ')?.amounts;
+  const per = summaries.filter((s) => s.status !== 'סה"כ' && !/· סה"כ$/.test(s.status));
+  const sum = (k) => tot?.[k] ?? per.reduce((t, s) => t + (s.amounts?.[k] || 0), 0);
+  const extrasCompletion = extras.reduce((t, e) => t + (Number(e.completion) || 0), 0);
+  const letter = { final: sum('final'), advance: sum('advance'), completion: sum('completion'), extrasCompletion, expected: sum('completion') + extrasCompletion };
+  if (!snap) return { letter, mitar: null };
+  const rows = (() => { try { return JSON.parse(snap.rows || '[]'); } catch { return []; } })();
+  const summer = summarizeSummer(rows);
+  return {
+    letter,
+    mitar: { id: snap.id, beneficiary: snap.beneficiary, name: snap.name, edition: snap.edition, fetchedAt: snap.fetched_at, ...summer, otherCount: rows.length - summer.topics.reduce((t, x) => t + x.lines.length, 0) },
+    // "מגיע" במית"ר מול ההשלמה במכתב; "שולם" = מה שבאמת הועבר
+    diffDue: Math.round((summer.total.due - letter.expected) * 100) / 100,
+    diffPaid: Math.round((summer.total.paid - letter.expected) * 100) / 100,
+  };
+}
+async function latestSnapshot(db, letterId) {
+  return db.prepare('SELECT * FROM mitar_snapshots WHERE letter_id = ? ORDER BY id DESC LIMIT 1').get(letterId);
+}
+router.get('/entitlement-letters/:id/mitar', ah(async (req, res) => {
+  const db = getDB();
+  const L = await db.prepare('SELECT * FROM entitlement_letters WHERE id = ?').get(parseInt(req.params.id));
+  if (!L) return res.status(404).json({ error: 'מכתב לא נמצא' });
+  res.json(mitarComparison(L, await latestSnapshot(db, L.id)));
+}));
+router.post('/entitlement-letters/:id/mitar', express.json(), ah(async (req, res) => {
+  const db = getDB();
+  const L = await db.prepare('SELECT * FROM entitlement_letters WHERE id = ?').get(parseInt(req.params.id));
+  if (!L) return res.status(404).json({ error: 'מכתב לא נמצא' });
+  const beneficiary = String((req.body && req.body.beneficiary) || L.beneficiary_symbol || '').replace(/\D/g, '');
+  if (!beneficiary) return res.status(400).json({ error: 'אין סמל מוטב — במכתב לא זוהה סמל מוטב, יש להקליד אותו' });
+  let data;
+  try { data = await fetchMitar(beneficiary); } catch (e) { return res.status(502).json({ error: 'משיכה ממית"ר נכשלה: ' + e.message }); }
+  if (!L.beneficiary_symbol || L.beneficiary_symbol !== beneficiary) await db.prepare('UPDATE entitlement_letters SET beneficiary_symbol = ? WHERE id = ?').run(beneficiary, L.id);
+  await db.prepare('INSERT INTO mitar_snapshots (letter_id, beneficiary, name, edition, rows, fetched_at) VALUES (?, ?, ?, ?, ?, ?)')
+    .run(L.id, beneficiary, data.name, data.edition, JSON.stringify(data.rows), data.fetchedAt);
+  L.beneficiary_symbol = beneficiary;
+  res.json(mitarComparison(L, await latestSnapshot(db, L.id)));
+}));
+
 router.delete('/entitlement-letters/:id', ah(async (req, res) => {
   const db = getDB();
   const id = parseInt(req.params.id);
   if (!(await db.prepare('SELECT id FROM entitlement_letters WHERE id = ?').get(id))) return res.status(404).json({ error: 'מכתב לא נמצא' });
   await db.prepare('DELETE FROM entitlement_items WHERE letter_id = ?').run(id);
   await db.prepare('DELETE FROM entitlement_letter_blobs WHERE letter_id = ?').run(id);
+  await db.prepare('DELETE FROM mitar_snapshots WHERE letter_id = ?').run(id);
   await db.prepare('DELETE FROM entitlement_letters WHERE id = ?').run(id);
   res.json({ ok: true });
 }));

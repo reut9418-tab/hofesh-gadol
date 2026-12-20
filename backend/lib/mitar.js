@@ -1,0 +1,103 @@
+'use strict';
+/*
+ * מית"ר — אתר התשלומים הציבורי של משרד החינוך (apps.education.gov.il/mtrnet).
+ * משיכת "ריכוז תשלומים" למוטב לפי סמל מוטב (הסמל שמופיע במכתב הזכאות).
+ * האתר הוא ASP.NET WebForms: בוחרים מוטב בטופס (session), ואז דף ריכוז התשלומים.
+ * רעות 20.12.2026: לבדוק מול מכתב הזכאות אם הכסף אכן הגיע.
+ */
+const BASE = 'https://apps.education.gov.il/MtrNet/';
+const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) hofesh-gadol-reports/1.0';
+
+// נושאי הקיץ במית"ר (קודי נושא) — ברירת מחדל; כל נושא שבשמו "קיץ"/"חופש" נכלל גם כן
+const SUMMER_CODES = new Set(['598', '599', '600', '671', '681']);
+
+function cookieJar() {
+  const jar = new Map();
+  return {
+    absorb(res) {
+      const set = typeof res.headers.getSetCookie === 'function' ? res.headers.getSetCookie() : [res.headers.get('set-cookie')].filter(Boolean);
+      for (const c of set) { const [kv] = c.split(';'); const i = kv.indexOf('='); if (i > 0) jar.set(kv.slice(0, i).trim(), kv.slice(i + 1).trim()); }
+    },
+    header() { return [...jar].map(([k, v]) => `${k}=${v}`).join('; '); },
+  };
+}
+
+const attr = (html, id) => { const m = html.match(new RegExp(`id="${id}"[^>]*value="([^"]*)"`)); return m ? m[1] : ''; };
+const decode = (s) => String(s || '').replace(/&#(\d+);/g, (_, n) => String.fromCharCode(+n)).replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&nbsp;/g, ' ').replace(/<[^>]+>/g, '').trim();
+const num = (s) => { const t = decode(s).replace(/,/g, ''); return /^-?\d+(\.\d+)?$/.test(t) ? Number(t) : null; };
+
+async function fetchMitar(beneficiary, { fetchImpl = fetch, timeoutMs = 30000 } = {}) {
+  const code = String(beneficiary || '').replace(/\D/g, '');
+  if (!code) throw new Error('חסר סמל מוטב');
+  const jar = cookieJar();
+  const go = async (url, opts = {}) => {
+    const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), timeoutMs);
+    try {
+      const res = await fetchImpl(url, { ...opts, redirect: 'manual', signal: ctl.signal, headers: { 'User-Agent': UA, Cookie: jar.header(), ...(opts.headers || {}) } });
+      jar.absorb(res);
+      return res;
+    } finally { clearTimeout(t); }
+  };
+  const form = (fields) => new URLSearchParams(fields).toString();
+  const post = async (url, fields, referer) => go(url, { method: 'POST', body: form(fields), headers: { 'Content-Type': 'application/x-www-form-urlencoded', Referer: referer || url } });
+  const follow = async (res, referer) => { // 302 אחרי postback
+    let r = res, n = 0;
+    while ((r.status === 301 || r.status === 302 || r.status === 303) && n++ < 4) r = await go(new URL(r.headers.get('location'), BASE).href, { headers: { Referer: referer } });
+    return r;
+  };
+
+  // 1) דף הבית — עוגיית session + viewstate
+  const home = BASE + 'home.aspx';
+  let res = await follow(await go(home));
+  let html = await res.text();
+  const hidden = (h) => ({ __EVENTTARGET: '', __EVENTARGUMENT: '', __LASTFOCUS: '', __VIEWSTATE: attr(h, '__VIEWSTATE'), __VIEWSTATEGENERATOR: attr(h, '__VIEWSTATEGENERATOR'), __PREVIOUSPAGE: attr(h, '__PREVIOUSPAGE'), __EVENTVALIDATION: attr(h, '__EVENTVALIDATION'), 'ctl00$cpe1_ClientState': 'true' });
+  // 2) חיפוש מוטב לפי סמל
+  res = await follow(await post(home, { ...hidden(html), 'ctl00$Main$rbtnMtv': '1', 'ctl00$Main$rblInp': '1', 'ctl00$Main$inpSml': code, 'ctl00$Main$inpShem': '', 'ctl00$Main$btnOK': 'חפש' }, home), home);
+  html = await res.text();
+  const row = html.match(new RegExp(`RowClick\\(event,&#39;([^&]+)&#39;\\)"[^>]*>\\s*<td[^>]*>\\s*${code}\\s*</td>\\s*<td[^>]*>([^<]*)</td>`));
+  if (!row) throw new Error(`סמל מוטב ${code} לא נמצא במית"ר`);
+  const name = decode(row[2]);
+  // 3) בחירת השורה (postback) — קובע את המוטב ב-session
+  res = await follow(await post(home, { ...hidden(html), __EVENTTARGET: row[1], 'ctl00$Main$rbtnMtv': '1', 'ctl00$Main$rblInp': '1', 'ctl00$Main$inpSml': code, 'ctl00$Main$inpShem': '' }, home), home);
+  await res.text();
+  // 4) ריכוז תשלומים
+  res = await follow(await go(BASE + 'cheshbonit.aspx', { headers: { Referer: home } }), home);
+  html = await res.text();
+  const parsed = parseCheshbonit(html);
+  if (!parsed.rows.length && !/ריכוז תשלומים/.test(html)) throw new Error('דף ריכוז התשלומים לא נטען (האתר אולי שינה מבנה)');
+  return { beneficiary: code, name, ...parsed, fetchedAt: new Date().toISOString() };
+}
+
+/* פענוח טבלת "ריכוז תשלומים": קוד נושא | תאור | חודש תחולה | סך הכל מגיע | שולם | הפרש | יתרת חוב | יתרת ביצוע החודש | הערות */
+function parseCheshbonit(html) {
+  const edM = html.match(/ריכוז תשלומים ל[^<]*?-\s*חודש\s*(\d{2}\/\d{4})/);
+  const edition = edM ? edM[1] : null;
+  const rows = [];
+  for (const tr of html.match(/<tr[\s\S]*?<\/tr>/g) || []) {
+    const cells = [...tr.matchAll(/<td[^>]*>([\s\S]*?)<\/td>/g)].map((m) => decode(m[1]));
+    if (cells.length < 8 || !/^\d{3}$/.test(cells[0])) continue;
+    rows.push({ code: cells[0], topic: cells[1], month: cells[2], due: num(cells[3]) ?? 0, paid: num(cells[4]) ?? 0, diff: num(cells[5]) ?? 0, debt: num(cells[6]) ?? 0, monthBalance: num(cells[7]) ?? 0, note: cells[8] || '' });
+  }
+  const totM = html.match(/סה"כ למוטב[\s\S]*?<\/tr>/);
+  let total = null;
+  if (totM) { const c = [...totM[0].matchAll(/<td[^>]*>([\s\S]*?)<\/td>/g)].map((m) => num(m[1])).filter((v) => v !== null); if (c.length >= 2) total = { due: c[0], paid: c[1] }; }
+  return { edition, rows, total };
+}
+
+const isSummer = (r) => SUMMER_CODES.has(String(r.code)) || /קיץ|חופש הגדול/.test(r.topic || '');
+
+/* סיכום נושאי הקיץ: לפי נושא ובסה"כ — מגיע / שולם / נותר */
+function summarizeSummer(rows) {
+  const byTopic = new Map();
+  for (const r of rows.filter(isSummer)) {
+    const k = r.code; const t = byTopic.get(k) || { code: k, topic: r.topic, due: 0, paid: 0, diff: 0, lines: [] };
+    t.due += r.due; t.paid += r.paid; t.diff += r.diff; t.lines.push(r); byTopic.set(k, t);
+  }
+  const topics = [...byTopic.values()].sort((a, b) => a.code.localeCompare(b.code));
+  const tot = topics.reduce((s, t) => ({ due: s.due + t.due, paid: s.paid + t.paid, diff: s.diff + t.diff }), { due: 0, paid: 0, diff: 0 });
+  const r2 = (v) => Math.round(v * 100) / 100;
+  for (const t of topics) { t.due = r2(t.due); t.paid = r2(t.paid); t.diff = r2(t.diff); }
+  return { topics, total: { due: r2(tot.due), paid: r2(tot.paid), diff: r2(tot.diff) } };
+}
+
+module.exports = { fetchMitar, parseCheshbonit, summarizeSummer, isSummer, SUMMER_CODES };
