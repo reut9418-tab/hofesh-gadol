@@ -192,9 +192,9 @@ async function parseEntitlementLetter(buf) {
     if (/תוספת גמישות/.test(t) && !/לתשלום/.test(t)) { const n = cells.map(money).find((v) => v !== null); if (n !== undefined) cur.flexAddition = n; continue; }
     if (/שיעור השתתפות המדינה|שיעור השתתפות מדינה/.test(t)) { const p = cells.map(norm).find(isPct); if (p) cur.stateShare = Number(p.replace('%', '')); continue; }
     if (/לתשלום בתוספת גמישות/.test(t)) {
-      const nums = cells.map(money).filter((v) => v !== null && v !== 25);
+      const nums = cells.filter((c) => /\d/.test(String(c))).map(money).filter((v) => v !== null && v !== 25); // פסיק לבדו אינו מספר
       if (nums.length) cur.paymentTotal = nums[nums.length - 1];
-      else if (/לא קיימת זכאות|נמוך מהמינימום/.test(t)) { cur.paymentTotal = 0; cur.note = t.replace(/^.*במעבר בין הסלים\s*/, '').trim(); }
+      else if (/לא קיימת זכאות|נמוך מהמינימום/.test(t)) { cur.paymentTotal = 0; cur.note = cells.map(norm).slice(cells.findIndex((c) => /במעבר בין הסלים/.test(String(c))) + 1).join(' ').replace(/\s+([,'])\s*/g, '$1 ').replace(/'\s/g, "' ").trim(); }
       else cur.paymentTotal = null;
       continue;
     }

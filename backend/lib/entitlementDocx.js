@@ -133,7 +133,7 @@ function buildBody(client, L, uncovered) {
     if (neg.length) {
       const lost = neg.reduce((s, r) => s + Math.abs(r.diff), 0);
       const zero = neg.filter((r) => r.ministry === 0);
-      parts.push(para([{ text: `${label}: `, bold: true }, { text: `המשרד אישר פחות מהמדווח בסך ${nis(lost)} ב${neg.length === 1 ? 'מוסד אחד' : `־${neg.length} מוסדות`}${zero.length ? ` (מתוכם ${zero.length === 1 ? 'מוסד אחד' : `${zero.length} מוסדות`} ללא זכאות כלל — ${zero.map((r) => `${r.name}${r.note ? ` — ${r.note}` : ''}`).join('; ')})` : ''}. ${neg.length === 1 ? `${neg[0].name}: ${nis(neg[0].ours)} מול ${nis(neg[0].ministry)} (${pctText(neg[0].pct)}).` : `הפער הגדול: ${neg.sort((a, b) => a.diff - b.diff)[0].name} ${nis(neg[0].diff)} (${pctText(neg[0].pct)}).`}` }], { bullet: true }));
+      parts.push(para([{ text: `${label}: `, bold: true }, { text: `המשרד אישר פחות מהמדווח בסך ${nis(lost)} ב${neg.length === 1 ? 'מוסד אחד' : `־${neg.length} מוסדות`}${zero.length ? ` (מתוכם ${zero.length === 1 ? 'מוסד אחד' : `${zero.length} מוסדות`} ללא זכאות כלל — ${zero.map((r) => `${r.name}${r.note ? ` — ${r.note}` : ''}`).join('; ')})` : ''}. ${neg.length === 1 ? `${neg[0].name}: דווח ${nis(neg[0].ours)}, אושר ${nis(neg[0].ministry)} (פחות ${Math.abs(Math.round(neg[0].pct * 10) / 10)}%).` : `הפער הגדול: ${neg.sort((a, b) => a.diff - b.diff)[0].name} — פחות ${nis(Math.abs(neg[0].diff))} (${Math.abs(Math.round(neg[0].pct * 10) / 10)}%).`}` }], { bullet: true }));
     }
     if (pos.length) {
       const gained = pos.reduce((s, r) => s + r.diff, 0);
