@@ -55,7 +55,7 @@ function table(rows, widths) {
       const w = widths.slice(i, i + span).reduce((a, b) => a + b, 0); i += span;
       const shade = c.shade || (r.header ? 'E3F1F2' : r.total ? 'F3F6F7' : null);
       const tcPr = `<w:tcPr><w:tcW w:w="${w}" w:type="dxa"/>${span > 1 ? `<w:gridSpan w:val="${span}"/>` : ''}${shade ? `<w:shd w:val="clear" w:color="auto" w:fill="${shade}"/>` : ''}<w:vAlign w:val="center"/></w:tcPr>`;
-      const runs = c.runs || [{ text: c.text ?? '', bold: c.bold || r.header || r.total, color: c.color, size: c.size || 20 }];
+      const runs = c.runs || [{ text: c.text ?? '', bold: c.bold || r.header || r.total, color: c.color, size: c.size || (r.header ? 17 : 18) }];
       return `<w:tc>${tcPr}${para(runs, { align: c.align || 'right', after: 0 })}</w:tc>`;
     });
     return `<w:tr>${r.header ? '<w:trPr><w:tblHeader/><w:cantSplit/></w:trPr>' : '<w:trPr><w:cantSplit/></w:trPr>'}${tcs.join('')}</w:tr>`;
@@ -80,7 +80,7 @@ function buildBody(client, L, uncovered) {
   parts.push(para(`${L.letterDate ? `בתאריך ${heDate(L.letterDate)} ` : ''}התקבל מכתב הזכאות של משרד החינוך${L.authority ? ` לרשות ${L.authority}` : ''}${L.submittedAt ? `, בעקבות דוחות הביצוע שהוגשו בתאריך ${heDate(L.submittedAt)}` : ''}. להלן הסכומים שאושרו למוסדות שבהפעלתכם מול התקצוב שצפינו, והסכום לתשלום למפעיל:`));
 
   const H = ['מעמד', 'שם מסגרת', 'סמל מוסד', 'תקצוב שצפוי להתקבל', 'התקבל לפי מכתב זכאות', 'אבטחה', 'סייעות רשות', 'סייעות רפואיות', 'תקורה', 'הפרש בין צפי למכתב', 'תשלום למפעיל'];
-  const W = [700, 1800, 750, 1000, 1000, 750, 800, 750, 800, 1150, 1100];
+  const W = [620, 1560, 680, 900, 900, 640, 700, 700, 700, 980, 980]; // 9,360 twips — נכנס לעמוד לאורך
   const grand = { ours: 0, ministry: 0, security: 0, authAides: 0, medAides: 0, overhead: 0, diff: 0, pay: 0 };
   const findings = [];
   for (const rep of L.reports || []) {
@@ -100,7 +100,7 @@ function buildBody(client, L, uncovered) {
       const color = diff == null || Math.abs(diff) < 1 ? undefined : diff > 0 ? 'B42318' : '1F7A4D';
       rows.push({ cells: [
         { text: r.statusType || '' },
-        { runs: [{ text: r.name || '—', size: 20 }, ...(r.note ? [{ text: ` — ${r.note}`, size: 17, color: 'B42318' }] : [])] },
+        { runs: [{ text: r.name || '—', size: 18 }, ...(r.note ? [{ text: ` — ${r.note}`, size: 16, color: 'B42318' }] : [])] },
         { text: r.symbol || '' },
         { text: nis(own), align: 'left' }, { text: nis(ministryOwn), align: 'left' },
         { text: n0(r.security) ? nis(r.security) : '', align: 'left' }, { text: n0(r.authorityAides) ? nis(r.authorityAides) : '', align: 'left' },
@@ -120,7 +120,7 @@ function buildBody(client, L, uncovered) {
     parts.push(table([
       { header: true, cells: [{ text: 'תקצוב שצפוי להתקבל', align: 'left' }, { text: 'התקבל לפי מכתב זכאות', align: 'left' }, { text: 'הוצאות הרשות (אבטחה + סייעות)', align: 'left' }, { text: 'הפרש בין צפי למכתב', align: 'left' }, { text: 'תשלום למפעיל', align: 'left' }] },
       { total: true, cells: [{ text: nis(grand.ours), align: 'left' }, { text: nis(grand.ministry), align: 'left' }, { text: nis(grand.security + grand.authAides), align: 'left' }, { text: Math.abs(grand.diff) < 2 ? '-' : nis(grand.diff), align: 'left', color: grand.diff > 0 ? 'B42318' : grand.diff < -1 ? '1F7A4D' : undefined }, { text: nis(grand.pay), align: 'left' }] },
-    ], [2000, 2000, 2200, 1800, 1800]));
+    ], [1900, 1900, 2000, 1800, 1760]));
   }
   parts.push(para({ text: '"תקצוב שצפוי להתקבל" — לפי דוח הביצוע שהגשנו; "התקבל לפי מכתב זכאות" — הסכום שאישר המשרד; "אבטחה" ו"סייעות רשות" — הוצאות שהרשות משלמת ישירות ומנכה מההעברה; "תקורה" — תקורת הניהול והתפעול הכלולה בסכום; "תשלום למפעיל" — הסכום שהרשות אמורה להעביר למפעיל (לפי המכתב בניכוי הוצאות הרשות).', size: 17, color: '667085' }, { before: 100, after: 160 }));
   if (uncovered && uncovered.length) parts.push(para({ text: `פרויקטים שאינם מופיעים במכתב: ${uncovered.map((u) => u.label).join('; ')}.`, size: 18, color: '667085' }));
@@ -164,7 +164,7 @@ const STYLES = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
 <w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="${FONT}" w:hAnsi="${FONT}" w:cs="${FONT}"/><w:sz w:val="22"/><w:szCs w:val="22"/><w:lang w:val="he-IL" w:bidi="he-IL"/></w:rPr></w:rPrDefault>
 <w:pPrDefault><w:pPr><w:bidi/><w:spacing w:after="120" w:line="276" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults>
-<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/></w:style>
+<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/><w:pPr><w:bidi/></w:pPr><w:rPr><w:rtl/><w:lang w:val="he-IL" w:bidi="he-IL"/></w:rPr></w:style>
 <w:style w:type="table" w:default="1" w:styleId="TableNormal"><w:name w:val="Normal Table"/><w:tblPr><w:tblInd w:w="0" w:type="dxa"/><w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="108" w:type="dxa"/><w:bottom w:w="0" w:type="dxa"/><w:right w:w="108" w:type="dxa"/></w:tblCellMar></w:tblPr></w:style>
 </w:styles>`;
 const NUMBERING = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -182,7 +182,7 @@ async function buildClientLetterDocx(client, letter, uncovered) {
   const document = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
 <w:body>${body}
-<w:sectPr><w:pgSz w:w="16838" w:h="11906" w:orient="landscape"/><w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134" w:header="708" w:footer="708" w:gutter="0"/><w:bidi/></w:sectPr>
+<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134" w:header="708" w:footer="708" w:gutter="0"/><w:bidi/><w:rtlGutter/></w:sectPr>
 </w:body></w:document>`;
   const zip = new JSZip();
   zip.file('[Content_Types].xml', CONTENT_TYPES);
