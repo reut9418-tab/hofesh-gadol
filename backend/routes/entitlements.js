@@ -7,6 +7,7 @@ const express = require('express');
 const router = express.Router();
 const multer = require('multer');
 const { getDB } = require('../db');
+const { buildClientLetterDocx } = require('../lib/entitlementDocx');
 const { parseEntitlementLetter } = require('../lib/entitlementLetter');
 const { isPdfBuffer } = require('../lib/ledgerPdf');
 const { reportLabel } = require('../lib/domain');
@@ -81,27 +82,25 @@ router.post('/clients/:clientId/entitlement-letters', upload.single('file'), ah(
   await db.prepare('INSERT INTO entitlement_letter_blobs (letter_id, data) VALUES (?, ?)').run(letterId, req.file.buffer);
   for (let i = 0; i < parsed.items.length; i += 25) {
     const chunk = parsed.items.slice(i, i + 25);
-    const ph = chunk.map(() => `(${Array(19).fill('?').join(',')})`).join(',');
+    const ph = chunk.map(() => `(${Array(20).fill('?').join(',')})`).join(',');
     await db.prepare(
       `INSERT INTO entitlement_items (letter_id, report_id, framework, status_type, symbol, name, days, staffing_ok, kids_reported, kids_control, kids_eligible,
-         net_actual, net_normative, flex_addition, state_share, payment_total, payment_aides, baskets, program) VALUES ${ph}`
+         net_actual, net_normative, flex_addition, state_share, payment_total, payment_aides, baskets, program, note) VALUES ${ph}`
     ).run(...chunk.flatMap((it) => [letterId, it.reportId, it.framework, it.status, it.symbol, it.name, it.days ?? null, it.staffingOk == null ? null : (it.staffingOk ? 1 : 0),
       it.kidsReported ? (it.kidsReported.regular || 0) + (it.kidsReported.special || 0) : null,
       it.kidsControl ? (it.kidsControl.regular || 0) + (it.kidsControl.special || 0) : null,
       it.kidsEligible ? (it.kidsEligible.regular || 0) + (it.kidsEligible.special || 0) : null,
-      it.netActual ?? null, it.netNormative ?? null, it.flexAddition ?? null, it.stateShare ?? null, it.paymentTotal ?? null, it.paymentAides ?? 0, JSON.stringify(it.baskets || {}), it.program || null]));
+      it.netActual ?? null, it.netNormative ?? null, it.flexAddition ?? null, it.stateShare ?? null, it.paymentTotal ?? null, it.paymentAides ?? 0, JSON.stringify(it.baskets || {}), it.program || null, it.note || null]));
   }
   const assigned = parsed.items.filter((i) => i.reportId).length;
   res.status(201).json({ ok: true, letterId, items: parsed.items.length, assigned, program, authority: parsed.authority, totalEntitlement: parsed.totalEntitlement, warnings: parsed.warnings });
 }));
 
 /* ---------- ההשוואה ללקוח ---------- */
-router.get('/clients/:clientId/entitlements', ah(async (req, res) => {
-  const db = getDB();
-  const clientId = parseInt(req.params.clientId);
-  const client = await db.prepare('SELECT * FROM clients WHERE id = ?').get(clientId);
-  if (!client) return res.status(404).json({ error: 'לקוח לא נמצא' });
-  const letters = await db.prepare('SELECT * FROM entitlement_letters WHERE client_id = ? ORDER BY id DESC').all(clientId);
+/* חישוב ההשוואה ללקוח — משמש גם את המסך וגם את המכתב ללקוח (Word) */
+async function buildEntitlements(db, client, onlyLetterId) {
+  const clientId = client.id;
+  const letters = (await db.prepare('SELECT * FROM entitlement_letters WHERE client_id = ? ORDER BY id DESC').all(clientId)).filter((L) => !onlyLetterId || L.id === onlyLetterId);
   const reports = await db.prepare(`SELECT r.*, a.name auth_name FROM reports r LEFT JOIN authorities a ON a.id = r.authority_id WHERE r.client_id = ? ORDER BY r.id`).all(clientId);
   const out = [];
   for (const L of letters) {
@@ -180,7 +179,29 @@ router.get('/clients/:clientId/entitlements', ah(async (req, res) => {
   // דוחות הלקוח שאין להם פריטים באף מכתב — כדי שיהיה ברור מה עוד חסר
   const covered = new Set(out.flatMap((l) => l.reports.map((r) => r.reportId)));
   const uncovered = reports.filter((r) => !covered.has(r.id)).map((r) => ({ reportId: r.id, label: `${r.auth_name && r.auth_name !== client.name ? r.auth_name + ' — ' : ''}${reportLabel(r.framework, r.program)}`, hasFinalFile: !!r.final_file_at }));
-  res.json({ letters: out, uncovered, thresholds: { pct: SIGNIFICANT_PCT, abs: SIGNIFICANT_ABS } });
+  return { client, letters: out, uncovered, thresholds: { pct: SIGNIFICANT_PCT, abs: SIGNIFICANT_ABS } };
+}
+
+router.get('/clients/:clientId/entitlements', ah(async (req, res) => {
+  const db = getDB();
+  const client = await db.prepare('SELECT * FROM clients WHERE id = ?').get(parseInt(req.params.clientId));
+  if (!client) return res.status(404).json({ error: 'לקוח לא נמצא' });
+  const { letters, uncovered, thresholds } = await buildEntitlements(db, client);
+  res.json({ letters, uncovered, thresholds });
+}));
+
+/* ---------- מכתב ללקוח ב-Word (ניתן לעריכה) ---------- */
+router.get('/clients/:clientId/entitlement-letters/:id/client-letter.docx', ah(async (req, res) => {
+  const db = getDB();
+  const client = await db.prepare('SELECT * FROM clients WHERE id = ?').get(parseInt(req.params.clientId));
+  if (!client) return res.status(404).json({ error: 'לקוח לא נמצא' });
+  const data = await buildEntitlements(db, client, parseInt(req.params.id));
+  if (!data.letters.length) return res.status(404).json({ error: 'מכתב לא נמצא' });
+  const buf = await buildClientLetterDocx(data.client, data.letters[0], data.uncovered);
+  const name = `מכתב זכאות — ${client.name} — ${data.letters[0].authority || ''}.docx`;
+  res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+  res.setHeader('Content-Disposition', `attachment; filename="entitlement_${req.params.id}.docx"; filename*=UTF-8''${encodeURIComponent(name)}`);
+  res.send(buf);
 }));
 
 /* ---------- הקובץ המקורי ---------- */

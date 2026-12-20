@@ -470,5 +470,6 @@ export const uploadEntitlementLetter = async (clientId: number, file: File) => {
 };
 export const deleteEntitlementLetter = (id: number) => api.delete(`/entitlement-letters/${id}`).then((r) => r.data);
 export const entitlementLetterPdfUrl = (id: number) => `${API_BASE}/entitlement-letters/${id}/pdf`;
+export const entitlementClientLetterUrl = (clientId: number, id: number) => `${API_BASE}/clients/${clientId}/entitlement-letters/${id}/client-letter.docx`;
 
 export default api;

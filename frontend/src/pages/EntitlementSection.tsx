@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useRef, useState } from 'react';
 import { T } from '../theme';
 import { btn, card } from '../ui';
-import { getEntitlements, uploadEntitlementLetter, deleteEntitlementLetter, entitlementLetterPdfUrl, EntitlementsData, EntitlementLetter, EntitlementReport, EntitlementRow } from '../api';
+import { getEntitlements, uploadEntitlementLetter, deleteEntitlementLetter, entitlementLetterPdfUrl, entitlementClientLetterUrl, EntitlementsData, EntitlementLetter, EntitlementReport, EntitlementRow } from '../api';
 
 /* שלב 3 — מכתבי זכאות של משרד החינוך (רעות 14.12.2026):
    מעלים את מכתב הזכאות (PDF) ברמת הלקוח; המערכת מפרקת אותו למוסדות, משייכת
@@ -142,7 +142,7 @@ function ReportCompare({ rep }: { rep: EntitlementReport }) {
   );
 }
 
-function LetterCard({ L, onDeleted }: { L: EntitlementLetter; onDeleted: () => void }) {
+function LetterCard({ L, clientId, onDeleted }: { L: EntitlementLetter; clientId: number; onDeleted: () => void }) {
   const [busy, setBusy] = useState(false);
   // תשפ"ו: יש שורת 'סה"כ' במכתב (כולל מכינות ותוספות); תשפ"ה: מסכמים את המעמדים
   const tot = L.summaries.find((s) => s.status === 'סה"כ')?.amounts;
@@ -160,7 +160,8 @@ function LetterCard({ L, onDeleted }: { L: EntitlementLetter; onDeleted: () => v
         {L.appealDeadline && (
           <span style={{ fontSize: 12, color: appealSoon ? T.red : T.inkSoft, fontWeight: appealSoon ? 700 : 400 }}>ערעור עד {dateHe(L.appealDeadline)}</span>
         )}
-        <a href={entitlementLetterPdfUrl(L.id)} target="_blank" rel="noreferrer" style={{ fontSize: 12, color: T.teal, marginInlineStart: 'auto' }}>פתיחת ה-PDF</a>
+        <a href={entitlementClientLetterUrl(clientId, L.id)} title="מכתב ללקוח עם תוצאות ההשוואה — קובץ Word לעריכה" style={{ ...btn('primary'), fontSize: 12, padding: '4px 10px', marginInlineStart: 'auto', textDecoration: 'none' }}>📝 מכתב ללקוח (Word)</a>
+        <a href={entitlementLetterPdfUrl(L.id)} target="_blank" rel="noreferrer" style={{ fontSize: 12, color: T.teal }}>פתיחת ה-PDF</a>
         <button disabled={busy} title="מחיקת המכתב מהמערכת" onClick={async () => {
           if (!window.confirm(`למחוק את מכתב הזכאות "${L.filename}"?`)) return;
           setBusy(true);
@@ -246,7 +247,7 @@ export default function EntitlementSection({ clientId }: { clientId: number }) {
         <div style={{ fontSize: 13, color: T.inkSoft }}>עוד לא הועלה מכתב זכאות ללקוח זה. כשהמכתב מהמשרד מגיע — מעלים אותו כאן, וההשוואה לדוחות נבנית לבד.</div>
       )}
       <div style={{ display: 'grid', gap: 16 }}>
-        {data?.letters.map((L) => <LetterCard key={L.id} L={L} onDeleted={load} />)}
+        {data?.letters.map((L) => <LetterCard clientId={clientId} key={L.id} L={L} onDeleted={load} />)}
       </div>
       {data && data.letters.length > 0 && data.uncovered.length > 0 && (
         <div style={{ fontSize: 11.5, color: T.inkSoft, marginTop: 10 }}>
