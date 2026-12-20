@@ -61,94 +61,80 @@ function table(rows, widths) {
 
 const pctText = (pct) => (pct == null ? '' : `${pct > 0 ? '+' : ''}${Math.round(pct * 10) / 10}%`);
 
-/* ---------- גוף המכתב ---------- */
+/* ---------- גוף המכתב ----------
+   במבנה שרעות הכינה בשנה שעברה (אפרת תשפ"ה): טבלה לכל פרויקט — צפוי, לפי מכתב, אבטחה, סייעות רשות,
+   סייעות רפואיות, תקורה, הפרש, תשלום למפעיל — בלי הפירוט המלא של המכתב. */
 function buildBody(client, L, uncovered) {
   const today = new Date().toLocaleDateString('he-IL', { day: 'numeric', month: 'long', year: 'numeric' });
   const who = L.authority && client.name && !client.name.includes(L.authority) ? `${client.name} — ${L.authority}` : client.name;
   const tot = (L.summaries || []).find((s) => s.status === 'סה"כ')?.amounts;
-  const perStatus = (L.summaries || []).filter((s) => s.status !== 'סה"כ' && !/· סה"כ$/.test(s.status));
-  const sum = (k) => perStatus.reduce((s, x) => s + (x.amounts?.[k] || 0), 0);
-  const final = tot?.final ?? L.totalEntitlement ?? sum('final');
-  const advance = tot?.advance ?? sum('advance');
-  const completion = tot?.completion ?? sum('completion');
-  const extras = (L.extras || []).filter((e) => (e.final || 0) + (e.completion || 0) !== 0);
-
+  const final = tot?.final ?? L.totalEntitlement;
+  const n0 = (v) => Number(v) || 0;
   const parts = [];
-  // כותרת משרד
   parts.push(para([{ text: 'גוטליב את ביטון, רו"ח', bold: true, size: 24, color: '1F6F78' }, { text: `   ·   ${today}`, size: 20, color: '667085' }], { border: true, after: 240 }));
   parts.push(para([{ text: 'לכבוד: ', bold: true }, { text: who || '' }], { after: 60 }));
-  parts.push(para([{ text: 'הנדון: ', bold: true }, { text: `תוכנית החופש הגדול — בדיקת מכתב הזכאות של משרד החינוך${L.authority ? ` — ${L.authority}` : ''}`, bold: true }], { after: 200 }));
+  parts.push(para([{ text: 'הנדון: ', bold: true }, { text: `תוכנית החופש הגדול — מכתב הזכאות של משרד החינוך${L.authority ? ` — ${L.authority}` : ''}`, bold: true }], { after: 200 }));
   parts.push(para('שלום רב,'));
-  parts.push(para(`${L.letterDate ? `בתאריך ${heDate(L.letterDate)} ` : ''}התקבל מכתב הזכאות של משרד החינוך${L.authority ? ` לרשות ${L.authority}` : ''}${L.beneficiarySymbol ? ` (סמל מוטב ${L.beneficiarySymbol})` : ''}${L.submittedAt ? `, בעקבות דוחות הביצוע שהוגשו בתאריך ${heDate(L.submittedAt)}` : ''}. בדקנו את הסכומים שאושרו במכתב לכל מוסד מול דוחות הביצוע שהגשנו, ולהלן תמצית הממצאים.`));
+  parts.push(para(`${L.letterDate ? `בתאריך ${heDate(L.letterDate)} ` : ''}התקבל מכתב הזכאות של משרד החינוך${L.authority ? ` לרשות ${L.authority}` : ''}${final != null ? `, בסך כולל של ${nis(final)} לרשות` : ''}. להלן הסכומים שאושרו למוסדות שבהפעלתכם מול התקצוב שצפינו, והסכום לתשלום למפעיל:`));
 
-  // ריכוז הזכאות לרשות
-  parts.push(para({ text: 'ריכוז הזכאות לרשות (לפי המכתב)', bold: true, size: 24, color: '1F6F78' }, { before: 160, after: 80 }));
-  const sumRows = [
-    { header: true, cells: [{ text: 'סעיף' }, { text: 'סכום', align: 'left' }] },
-    { cells: [{ text: 'זכאות סופית לרשות' }, { text: nis(final), align: 'left', bold: true }] },
-    { cells: [{ text: 'מקדמה ששולמה לרשות' }, { text: nis(advance), align: 'left' }] },
-    { cells: [{ text: 'יתרה לתשלום לרשות (השלמת מקדמה)' }, { text: nis(completion), align: 'left', bold: true }] },
-  ];
-  for (const e of extras) sumRows.push({ cells: [{ text: `תוספת: ${e.label}` }, { text: nis(e.completion ?? e.final), align: 'left' }] });
-  if (L.appealDeadline) sumRows.push({ cells: [{ text: 'מועד אחרון להגשת ערעור' }, { text: heDate(L.appealDeadline), align: 'left', bold: true, color: 'B42318' }] });
-  parts.push(table(sumRows, [5200, 3000]));
-  parts.push(para({ text: 'הסכומים לרשות כוללים את כל המפעילים ברשות; החלק של הלקוח נגזר מההשוואה המוסדית שלהלן.', size: 18, color: '667085' }, { before: 80, after: 200 }));
-
-  // השוואה לכל פרויקט
-  parts.push(para({ text: 'השוואה: אושר במשרד מול דוח הביצוע שהגשנו', bold: true, size: 24, color: '1F6F78' }, { before: 120, after: 80 }));
+  const H = ['מעמד', 'שם מסגרת', 'סמל מוסד', 'תקצוב שצפוי להתקבל', 'התקבל לפי מכתב זכאות', 'אבטחה', 'סייעות רשות', 'סייעות רפואיות', 'תקורה', 'הפרש בין צפי למכתב', 'תשלום למפעיל'];
+  const W = [700, 1800, 750, 1000, 1000, 750, 800, 750, 800, 1150, 1100];
+  let shared = false;
+  const grand = { ours: 0, ministry: 0, security: 0, authAides: 0, medAides: 0, overhead: 0, diff: 0, pay: 0 };
   const findings = [];
   for (const rep of L.reports || []) {
-    parts.push(para({ text: rep.label, bold: true, size: 22 }, { before: 120, after: 60 }));
-    const rows = [{ header: true, cells: [{ text: 'מוסד' }, { text: 'סמל' }, { text: 'דוח הביצוע שלנו', align: 'left' }, { text: 'אושר במשרד', align: 'left' }, { text: 'פער', align: 'left' }, { text: '%', align: 'left' }] }];
+    parts.push(para({ text: rep.label, bold: true, size: 22, color: '1F6F78' }, { before: 160, after: 60 }));
+    const rows = [{ header: true, cells: H.map((t, i) => ({ text: t, align: i < 3 ? 'right' : 'left' })) }];
+    const t = { ours: 0, ministry: 0, security: 0, authAides: 0, medAides: 0, overhead: 0, diff: 0, pay: 0 };
     for (const r of rep.rows || []) {
-      const neg = r.diff != null && r.diff < 0;
-      const color = r.diff == null ? undefined : neg ? 'B42318' : r.diff > 0 ? '1F7A4D' : undefined;
+      // תשלום למפעיל = לפי המכתב פחות הוצאות הרשות (אבטחה, סייעות רשות) — כמו בקובץ של רעות
+      // גנים עם כמה מפעילים: המכתב מרכז את כל גני הרשות — חלק הלקוח לפי משקלו בצפי (אומדן, מסומן *)
+      const own = r.operators ? r.operators.find((o) => o.client === client.name)?.ours ?? null : r.ours;
+      const share = r.operators && r.ours ? n0(own) / n0(r.ours) : 1;
+      const ministryOwn = r.ministry == null ? null : r.operators ? Math.round(n0(r.ministry) * share) : n0(r.ministry);
+      if (r.operators) shared = true;
+      const pay = ministryOwn == null ? null : ministryOwn - n0(r.security) - n0(r.authorityAides);
+      const diff = own != null && ministryOwn != null ? n0(own) - ministryOwn : null; // צפי פחות מכתב (שלילי = קיבלנו יותר)
+      t.ours += n0(own); t.ministry += n0(ministryOwn); t.security += n0(r.security); t.authAides += n0(r.authorityAides); t.medAides += n0(r.ministryAides); t.overhead += n0(r.overhead); t.diff += n0(diff); t.pay += n0(pay);
+      const color = diff == null || Math.abs(diff) < 1 ? undefined : diff > 0 ? 'B42318' : '1F7A4D';
       rows.push({ cells: [
-        { runs: [{ text: r.name || '—', size: 20 }, ...(r.note ? [{ text: ` — ${r.note}`, size: 18, color: 'B42318' }] : []), ...(r.operators ? [{ text: ` (כל המפעילים ברשות: ${r.operators.map((o) => `${o.client} ${nis(o.ours)}`).join(' + ')})`, size: 18, color: '667085' }] : [])] },
-        { text: r.symbol || '' }, { text: nis(r.ours), align: 'left' }, { text: nis(r.ministry), align: 'left' },
-        { text: r.diff == null ? '—' : nis(r.diff), align: 'left', color, bold: !!r.significant }, { text: pctText(r.pct), align: 'left', color },
+        { text: r.statusType || '' },
+        { runs: [{ text: r.name || '—', size: 20 }, ...(r.note ? [{ text: ` — ${r.note}`, size: 17, color: 'B42318' }] : []), ...(r.operators ? [{ text: ` (במכתב ${nis(r.ministry)} לכל גני הרשות: ${r.operators.map((o) => `${o.client} ${nis(o.ours)}`).join(' + ')})`, size: 17, color: '667085' }] : [])] },
+        { text: r.symbol || '' },
+        { text: nis(own), align: 'left' }, { text: (r.operators ? '* ' : '') + nis(ministryOwn), align: 'left' },
+        { text: n0(r.security) ? nis(r.security) : '', align: 'left' }, { text: n0(r.authorityAides) ? nis(r.authorityAides) : '', align: 'left' },
+        { text: n0(r.ministryAides) ? nis(r.ministryAides) : '', align: 'left' }, { text: n0(r.overhead) ? nis(r.overhead) : '', align: 'left' },
+        { text: diff == null ? '—' : Math.abs(diff) < 1 ? '-' : nis(diff), align: 'left', color, bold: !!r.significant },
+        { text: pay == null ? '—' : nis(pay), align: 'left', bold: true },
       ] });
-      if (r.significant || (r.ministry === 0 && r.ours > 0)) findings.push({ rep, r });
+      if (r.significant && diff > 0) findings.push({ rep, r: { ...r, ours: own, ministry: ministryOwn }, diff });
     }
-    for (const n of rep.notInLetter || []) rows.push({ cells: [{ text: n.name || '—' }, { text: n.symbol || '' }, { text: nis(n.ours), align: 'left' }, { text: 'לא במכתב', align: 'left', color: 'B42318' }, { text: '—', align: 'left' }, { text: '', align: 'left' }] });
-    const t = rep.totals || {};
-    const tneg = t.diff != null && t.diff < 0;
-    rows.push({ total: true, cells: [{ text: 'סה"כ', span: 2 }, { text: nis(t.ours), align: 'left' }, { text: nis(t.ministry), align: 'left' }, { text: t.diff == null ? '—' : nis(t.diff), align: 'left', color: tneg ? 'B42318' : t.diff > 0 ? '1F7A4D' : undefined }, { text: t.ours ? pctText((t.diff / t.ours) * 100) : '', align: 'left' }] });
-    parts.push(table(rows, [3200, 900, 1450, 1450, 1300, 1000]));
+    for (const n of rep.notInLetter || []) rows.push({ cells: [{ text: '' }, { text: n.name || '—' }, { text: n.symbol || '' }, { text: nis(n.ours), align: 'left' }, { text: 'לא במכתב', align: 'left', color: 'B42318' }, { text: '' }, { text: '' }, { text: '' }, { text: '' }, { text: '' }, { text: '' }] });
+    rows.push({ total: true, cells: [{ text: 'סה"כ', span: 3 }, { text: nis(t.ours), align: 'left' }, { text: nis(t.ministry), align: 'left' }, { text: t.security ? nis(t.security) : '', align: 'left' }, { text: t.authAides ? nis(t.authAides) : '', align: 'left' }, { text: t.medAides ? nis(t.medAides) : '', align: 'left' }, { text: t.overhead ? nis(t.overhead) : '', align: 'left' }, { text: Math.abs(t.diff) < 1 ? '-' : nis(t.diff), align: 'left', color: t.diff > 0 ? 'B42318' : t.diff < -1 ? '1F7A4D' : undefined }, { text: nis(t.pay), align: 'left' }] });
+    parts.push(table(rows, W));
+    for (const k of Object.keys(grand)) grand[k] += t[k];
   }
-  if (L.unmatched && L.unmatched.length) {
-    parts.push(para({ text: `במכתב מופיעים ${L.unmatched.length} מוסדות נוספים שאינם בדוחות של ${client.name} (מפעילים אחרים ברשות), בסך ${nis(L.unmatchedTotal)}.`, size: 18, color: '667085' }, { before: 100 }));
+  if ((L.reports || []).length > 1) {
+    parts.push(para({ text: 'סה"כ לכל הפרויקטים', bold: true, size: 22, color: '1F6F78' }, { before: 160, after: 60 }));
+    parts.push(table([
+      { header: true, cells: [{ text: 'תקצוב שצפוי להתקבל', align: 'left' }, { text: 'התקבל לפי מכתב זכאות', align: 'left' }, { text: 'הוצאות הרשות (אבטחה + סייעות)', align: 'left' }, { text: 'הפרש בין צפי למכתב', align: 'left' }, { text: 'תשלום למפעיל', align: 'left' }] },
+      { total: true, cells: [{ text: nis(grand.ours), align: 'left' }, { text: nis(grand.ministry), align: 'left' }, { text: nis(grand.security + grand.authAides), align: 'left' }, { text: Math.abs(grand.diff) < 1 ? '-' : nis(grand.diff), align: 'left', color: grand.diff > 0 ? 'B42318' : grand.diff < -1 ? '1F7A4D' : undefined }, { text: nis(grand.pay), align: 'left' }] },
+    ], [2000, 2000, 2200, 1800, 1800]));
   }
-  if (uncovered && uncovered.length) {
-    parts.push(para({ text: `פרויקטים של ${client.name} שאינם מופיעים במכתב: ${uncovered.map((u) => u.label).join('; ')}.`, size: 18, color: '667085' }));
-  }
+  parts.push(para({ text: '"תקצוב שצפוי להתקבל" — לפי דוח הביצוע שהגשנו; "התקבל לפי מכתב זכאות" — הסכום שאישר המשרד; "אבטחה" ו"סייעות רשות" — הוצאות שהרשות משלמת ישירות ומנכה מההעברה; "תקורה" — תקורת הניהול והתפעול הכלולה בסכום; "תשלום למפעיל" — הסכום שהרשות אמורה להעביר למפעיל (לפי המכתב בניכוי הוצאות הרשות).', size: 17, color: '667085' }, { before: 100, after: 160 }));
+  if (shared) parts.push(para({ text: '* גני הילדים: מכתב הזכאות מרכז את כל גני הרשות בסכום אחד לכל המפעילים; חלק הלקוח חושב לפי משקלו בתקצוב הצפוי (אומדן) — החלוקה בפועל נקבעת ברשות.', size: 17, color: '667085' }, { after: 160 }));
+  if (uncovered && uncovered.length) parts.push(para({ text: `פרויקטים שאינם מופיעים במכתב: ${uncovered.map((u) => u.label).join('; ')}.`, size: 18, color: '667085' }));
 
-  // ממצאים עיקריים
-  parts.push(para({ text: 'ממצאים עיקריים', bold: true, size: 24, color: '1F6F78' }, { before: 200, after: 80 }));
-  if (!findings.length) parts.push(para('הסכומים שאושרו במכתב תואמים את דוחות הביצוע שהגשנו; לא נמצאו פערים מהותיים.'));
-  const byRep = new Map();
-  for (const f of findings) { if (!byRep.has(f.rep.label)) byRep.set(f.rep.label, []); byRep.get(f.rep.label).push(f.r); }
-  for (const [label, rs] of byRep) {
-    const neg = rs.filter((r) => r.diff < 0), pos = rs.filter((r) => r.diff > 0);
-    if (neg.length) {
-      const lost = neg.reduce((s, r) => s + Math.abs(r.diff), 0);
-      const zero = neg.filter((r) => r.ministry === 0);
-      parts.push(para([{ text: `${label}: `, bold: true }, { text: `המשרד אישר פחות מהמדווח בסך ${nis(lost)} ב${neg.length === 1 ? 'מוסד אחד' : `־${neg.length} מוסדות`}${zero.length ? ` (מתוכם ${zero.length === 1 ? 'מוסד אחד' : `${zero.length} מוסדות`} ללא זכאות כלל — ${zero.map((r) => `${r.name}${r.note ? ` — ${r.note}` : ''}`).join('; ')})` : ''}. ${neg.length === 1 ? `${neg[0].name}: דווח ${nis(neg[0].ours)}, אושר ${nis(neg[0].ministry)} (פחות ${Math.abs(Math.round(neg[0].pct * 10) / 10)}%).` : `הפער הגדול: ${neg.sort((a, b) => a.diff - b.diff)[0].name} — פחות ${nis(Math.abs(neg[0].diff))} (${Math.abs(Math.round(neg[0].pct * 10) / 10)}%).`}` }], { bullet: true }));
+  // הערות קצרות — רק פערים מהותיים לחובת הלקוח
+  if (findings.length) {
+    parts.push(para({ text: 'הערות', bold: true, size: 22, color: '1F6F78' }, { before: 160, after: 60 }));
+    for (const f of findings.sort((a, b) => b.diff - a.diff).slice(0, 8)) {
+      parts.push(para([{ text: `${f.r.name}${f.rep.framework !== 'gardens' ? ` (${f.rep.label})` : ` (${f.rep.label})`}: `, bold: true }, { text: `אושר ${nis(f.r.ministry)} מול צפי של ${nis(f.r.ours)} — פחות ${nis(f.diff)}${f.r.note ? `. ${f.r.note}` : ''}.` }], { bullet: true }));
     }
-    if (pos.length) {
-      const gained = pos.reduce((s, r) => s + r.diff, 0);
-      parts.push(para([{ text: `${label}: `, bold: true }, { text: `המשרד אישר יותר מהמדווח בסך ${nis(gained)} ב${pos.length === 1 ? 'מוסד אחד' : `־${pos.length} מוסדות`}.` }], { bullet: true }));
-    }
+    parts.push(para(`${L.appealDeadline ? `ניתן להגיש ערעור למשרד החינוך עד ${heDate(L.appealDeadline)}. ` : ''}נשמח לסייע בבחינת ערעור ובאיסוף האסמכתאות.`, { before: 60 }));
   }
-
-  // המשך טיפול
-  parts.push(para({ text: 'המשך טיפול', bold: true, size: 24, color: '1F6F78' }, { before: 200, after: 80 }));
-  const negTotal = findings.filter((f) => f.r.diff < 0).reduce((s, f) => s + Math.abs(f.r.diff), 0);
-  if (negTotal > 0) {
-    parts.push(para(`סך הפערים לחובת הלקוח: ${nis(negTotal)}. ${L.appealDeadline ? `ניתן להגיש ערעור למשרד החינוך עד ${heDate(L.appealDeadline)}. ` : ''}אנו ממליצים לבחון הגשת ערעור על הפריטים שלעיל, ונשמח לסייע בהכנתו ובאיסוף האסמכתאות הנדרשות.`, { bullet: true }));
-  }
-  parts.push(para('עם קבלת ההעברה מהרשות נבצע התאמה בין הסכום שהתקבל לבין הזכאות שאושרה במכתב.', { bullet: true }));
-  parts.push(para('לשאלות והבהרות אנו עומדים לרשותכם.', { before: 120 }));
+  parts.push(para('עם קבלת ההעברה מהרשות נבצע התאמה בין הסכום שהתקבל לבין הסכום לתשלום למפעיל שלעיל.', { before: 120 }));
+  parts.push(para('לשאלות והבהרות אנו עומדים לרשותכם.'));
   parts.push(para([{ text: 'בברכה,' }], { before: 240, after: 0 }));
   parts.push(para([{ text: 'גוטליב את ביטון, רו"ח', bold: true }]));
   return parts.join('');
@@ -196,7 +182,7 @@ async function buildClientLetterDocx(client, letter, uncovered) {
   const document = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
 <w:body>${body}
-<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134" w:header="708" w:footer="708" w:gutter="0"/><w:bidi/></w:sectPr>
+<w:sectPr><w:pgSz w:w="16838" w:h="11906" w:orient="landscape"/><w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134" w:header="708" w:footer="708" w:gutter="0"/><w:bidi/></w:sectPr>
 </w:body></w:document>`;
   const zip = new JSZip();
   zip.file('[Content_Types].xml', CONTENT_TYPES);

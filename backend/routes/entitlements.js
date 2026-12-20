@@ -8,6 +8,8 @@ const router = express.Router();
 const multer = require('multer');
 const { getDB } = require('../db');
 const { buildClientLetterDocx } = require('../lib/entitlementDocx');
+const { costDataForReport } = require('../lib/reportCosts');
+const { aideTypeForPayer } = require('../lib/fillMinistry');
 const { parseEntitlementLetter } = require('../lib/entitlementLetter');
 const { isPdfBuffer } = require('../lib/ledgerPdf');
 const { reportLabel } = require('../lib/domain');
@@ -98,7 +100,7 @@ router.post('/clients/:clientId/entitlement-letters', upload.single('file'), ah(
 
 /* ---------- ההשוואה ללקוח ---------- */
 /* חישוב ההשוואה ללקוח — משמש גם את המסך וגם את המכתב ללקוח (Word) */
-async function buildEntitlements(db, client, onlyLetterId) {
+async function buildEntitlements(db, client, onlyLetterId, withCosts = false) {
   const clientId = client.id;
   const letters = (await db.prepare('SELECT * FROM entitlement_letters WHERE client_id = ? ORDER BY id DESC').all(clientId)).filter((L) => !onlyLetterId || L.id === onlyLetterId);
   const reports = await db.prepare(`SELECT r.*, a.name auth_name FROM reports r LEFT JOIN authorities a ON a.id = r.authority_id WHERE r.client_id = ? ORDER BY r.id`).all(clientId);
@@ -123,6 +125,17 @@ async function buildEntitlements(db, client, onlyLetterId) {
       const report = reports.find((r) => r.id === rid);
       if (!report) continue;
       const insts = await db.prepare('SELECT symbol, name, children_count, payment_total, payment_aides FROM institutions WHERE report_id = ?').all(rid);
+      // סייעות רשות (עובדים שהרשות משלמת) לפי מוסד — כמו במכתב שלב 2; הרשות מעבירה את כספי המשרד בניכוי זה
+      const authAides = new Map(); let authAidesTotal = 0;
+      if (withCosts) {
+        try {
+          const costRows = (await costDataForReport(db, report)).rows;
+          for (const cr of costRows) {
+            if (!(cr.payer && aideTypeForPayer(cr.payer, report.auth_name) === 'סייעת ממשיכה')) continue;
+            const k = String(cr.instSymbol || ''); authAides.set(k, (authAides.get(k) || 0) + (cr.cost || 0)); authAidesTotal += cr.cost || 0;
+          }
+        } catch { /* בלי דוח עלות — אין סייעות רשות */ }
+      }
       const instBySym = new Map(insts.map((i) => [String(i.symbol), i]));
       const rows = [];
       for (const it of list) {
@@ -149,6 +162,8 @@ async function buildEntitlements(db, client, onlyLetterId) {
           kids: { reported: it.kids_reported, control: it.kids_control, eligible: it.kids_eligible, ours: inst ? inst.children_count : null },
           netActual: it.net_actual, netNormative: it.net_normative, flexAddition: it.flex_addition, stateShare: it.state_share, staffingOk: it.staffing_ok,
           baskets, inSystem: !!inst, operators,
+          security: baskets.security?.recognized ?? null, overhead: baskets.management?.recognized ?? null,
+          authorityAides: r2(it.framework === 'gardens' ? authAidesTotal : (authAides.get(String(it.symbol)) || 0)),
         });
       }
       const sum = (f) => r2(rows.reduce((s, r) => s + (f(r) || 0), 0));
@@ -195,7 +210,7 @@ router.get('/clients/:clientId/entitlement-letters/:id/client-letter.docx', ah(a
   const db = getDB();
   const client = await db.prepare('SELECT * FROM clients WHERE id = ?').get(parseInt(req.params.clientId));
   if (!client) return res.status(404).json({ error: 'לקוח לא נמצא' });
-  const data = await buildEntitlements(db, client, parseInt(req.params.id));
+  const data = await buildEntitlements(db, client, parseInt(req.params.id), true);
   if (!data.letters.length) return res.status(404).json({ error: 'מכתב לא נמצא' });
   const buf = await buildClientLetterDocx(data.client, data.letters[0], data.uncovered);
   const name = `מכתב זכאות — ${client.name} — ${data.letters[0].authority || ''}.docx`;
