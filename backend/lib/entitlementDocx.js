@@ -61,7 +61,7 @@ function table(rows, widths) {
   const grid = widths.map((w) => `<w:gridCol w:w="${w}"/>`).join('');
   const border = (c) => `<w:${c} w:val="single" w:sz="4" w:space="0" w:color="BFC7CC"/>`;
   const tbl = `<w:tblPr><w:bidiVisual/><w:tblW w:w="${total}" w:type="dxa"/><w:jc w:val="right"/>
-    <w:tblBorders>${['top', 'left', 'bottom', 'right', 'insideH', 'insideV'].map(border).join('')}</w:tblBorders>
+    <w:tblBorders>${['top', 'left', 'bottom', 'right', 'insideH', 'insideV'].map(border).join('')}</w:tblBorders><w:tblLayout w:type="fixed"/>
     <w:tblCellMar><w:top w:w="50" w:type="dxa"/><w:left w:w="90" w:type="dxa"/><w:bottom w:w="50" w:type="dxa"/><w:right w:w="90" w:type="dxa"/></w:tblCellMar></w:tblPr>`;
   const trs = rows.map((r) => {
     let i = 0;
@@ -96,7 +96,9 @@ function buildBody(client, L, uncovered) {
   parts.push(para(`${L.letterDate ? `בתאריך ${heDate(L.letterDate)} ` : ''}התקבל מכתב הזכאות של משרד החינוך${L.authority ? ` לרשות ${L.authority}` : ''}${L.submittedAt ? `, בעקבות דוחות הביצוע שהוגשו בתאריך ${heDate(L.submittedAt)}` : ''}. להלן הסכומים שאושרו למוסדות שבהפעלתכם מול התקצוב שצפינו, והסכום לתשלום למפעיל:`));
 
   const H = ['מעמד', 'שם מסגרת', 'סמל מוסד', 'תקצוב שצפוי להתקבל', 'התקבל לפי מכתב זכאות', 'אבטחה', 'סייעות רשות', 'סייעות רפואיות', 'תקורה', 'הפרש בין צפי למכתב', 'תשלום למפעיל', 'הסבר לפער'];
-  const W = [520, 1200, 600, 780, 780, 540, 600, 600, 600, 820, 820, 1700]; // 9,560 twips — נכנס לעמוד לאורך
+  const W = [520, 1250, 620, 800, 800, 520, 580, 580, 580, 820, 820, 1700]; // 9,590 twips — נכנס לעמוד לאורך
+  // בטבלה — הסבר קצר (בלי פירוט הסלים); הפירוט המלא ברשימת ההערות
+  const shortWhy = (w) => String(w || '').replace(/הוצאות מעל התקציב הנורמטיבי שלא הוכרו \(₪([\d,]+)\):[^;]*/g, 'הוצאות מעל הנורמטיבי שלא הוכרו ₪$1').replace(/בקרת שטח: לתקצוב (\d+) ילדים מתוך (\d+) שדווחו(?: \([^)]*\))?/g, 'בקרת שטח: $1 מתוך $2 ילדים');
   const grand = { ours: 0, ministry: 0, security: 0, authAides: 0, medAides: 0, overhead: 0, diff: 0, pay: 0 };
   const findings = [];
   for (const rep of L.reports || []) {
@@ -123,7 +125,7 @@ function buildBody(client, L, uncovered) {
         { text: n0(r.ministryAides) ? nis(r.ministryAides) : '', align: 'left' }, { text: n0(r.overhead) ? nis(r.overhead) : '', align: 'left' },
         { text: diff == null ? '—' : Math.abs(diff) < 1 ? '-' : nis(diff), align: 'left', color, bold: !!r.significant },
         { text: pay == null ? '—' : nis(pay), align: 'left', bold: true },
-        { runs: [{ text: diff != null && diff > 1 ? (r.why || '') : (r.note ? '' : ''), size: 15, color: '475467' }] },
+        { runs: [{ text: diff != null && diff > 1 ? shortWhy(r.why) : '', size: 15, color: '475467' }] },
       ] });
       if (r.significant && diff > 0) findings.push({ rep, r: { ...r, ours: own, ministry: ministryOwn }, diff });
     }
