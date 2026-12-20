@@ -59,7 +59,7 @@ function para(runs, opts = {}) {
 function table(rows, widths) {
   const total = widths.reduce((a, b) => a + b, 0);
   const grid = widths.map((w) => `<w:gridCol w:w="${w}"/>`).join('');
-  const border = (c) => `<w:${c} w:val="single" w:sz="4" w:space="0" w:color="BFC7CC"/>`;
+  const border = (c) => `<w:${c} w:val="single" w:sz="4" w:space="0" w:color="C9C3BF"/>`;
   const tbl = `<w:tblPr><w:bidiVisual/><w:tblW w:w="${total}" w:type="dxa"/><w:jc w:val="right"/>
     <w:tblBorders>${['top', 'left', 'bottom', 'right', 'insideH', 'insideV'].map(border).join('')}</w:tblBorders><w:tblLayout w:type="fixed"/>
     <w:tblCellMar><w:top w:w="50" w:type="dxa"/><w:left w:w="90" w:type="dxa"/><w:bottom w:w="50" w:type="dxa"/><w:right w:w="90" w:type="dxa"/></w:tblCellMar></w:tblPr>`;
@@ -68,7 +68,7 @@ function table(rows, widths) {
     const tcs = r.cells.map((c) => {
       const span = c.span || 1;
       const w = widths.slice(i, i + span).reduce((a, b) => a + b, 0); i += span;
-      const shade = c.shade || (r.header ? 'E3F1F2' : r.total ? 'F3F6F7' : null);
+      const shade = c.shade || (r.header ? 'EDEAE8' : r.total ? 'F5F3F1' : null);
       const tcPr = `<w:tcPr><w:tcW w:w="${w}" w:type="dxa"/>${span > 1 ? `<w:gridSpan w:val="${span}"/>` : ''}${shade ? `<w:shd w:val="clear" w:color="auto" w:fill="${shade}"/>` : ''}<w:vAlign w:val="center"/></w:tcPr>`;
       const runs = c.runs || [{ text: c.text ?? '', bold: c.bold || r.header || r.total, color: c.color, size: c.size || (r.header ? 15 : 16) }];
       return `<w:tc>${tcPr}${para(runs, { align: c.align || 'right', after: 0 })}</w:tc>`;
@@ -98,11 +98,11 @@ function buildBody(client, L, uncovered) {
   const H = ['מעמד', 'שם מסגרת', 'סמל', 'תקצוב שצפוי להתקבל', 'התקבל לפי מכתב זכאות', 'אבטחה', 'סייעות רשות', 'סייעות רפואיות', 'תקורה', 'הפרש בין צפי למכתב', 'תשלום למפעיל', 'הסבר לפער'];
   const W = [600, 1150, 720, 900, 900, 640, 820, 640, 820, 880, 900, 1130]; // 10,100 twips — רוחב העמוד לאורך בשוליים של 900
   // בטבלה — הסבר קצר (בלי פירוט הסלים); הפירוט המלא ברשימת ההערות
-  const shortWhy = (w) => String(w || '').replace(/הוצאות מעל התקציב הנורמטיבי שלא הוכרו \(₪([\d,]+)\):[^;]*/g, 'הוצאות מעל הנורמטיבי שלא הוכרו ₪$1').replace(/בקרת שטח: לתקצוב (\d+) ילדים מתוך (\d+) שדווחו(?: \([^)]*\))?/g, 'בקרת שטח: $1 מתוך $2 ילדים');
+  const shortWhy = (w) => String(w || '').replace(/הוצאות מעל התקציב הנורמטיבי שלא הוכרו \(₪([\d,]+)\):[^;]*/g, 'הוצאות מעל הנורמטיבי שלא הוכרו ₪$1').replace(/בקרת שטח: לתקצוב (\d+) ילדים מתוך (\d+) שדווחו(?: \([^)]*\))?/g, 'בקרת שטח: $1 מתוך $2 ילדים').replace(/ \(בבקרה[^)]*\)/g, '').replace(/הוכרו (\d+) מתוך (\d+) ילדי חינוך רגיל/g, 'חינוך רגיל $1 מתוך $2').replace(/(\d+) ילדי חינוך מיוחד שדווחו לא הוכרו כלל/g, 'חינוך מיוחד: $1 ילדים לא הוכרו').replace(/הוכרו (\d+) מתוך (\d+) ילדי חינוך מיוחד/g, 'חינוך מיוחד $1 מתוך $2');
   const grand = { ours: 0, ministry: 0, security: 0, authAides: 0, medAides: 0, overhead: 0, diff: 0, pay: 0 };
   const findings = [];
   for (const rep of L.reports || []) {
-    parts.push(para({ text: rep.label, bold: true, size: 22, color: '1F6F78' }, { before: 160, after: 60 }));
+    parts.push(para({ text: rep.label, bold: true, size: 22, color: 'D9731A' }, { before: 160, after: 60 }));
     const rows = [{ header: true, cells: H.map((t, i) => ({ text: t, align: i < 3 ? 'right' : 'left' })) }];
     const t = { ours: 0, ministry: 0, security: 0, authAides: 0, medAides: 0, overhead: 0, diff: 0, pay: 0 };
     for (const r of rep.rows || []) {
@@ -135,7 +135,7 @@ function buildBody(client, L, uncovered) {
     for (const k of Object.keys(grand)) grand[k] += t[k];
   }
   if ((L.reports || []).length > 1) {
-    parts.push(para({ text: 'סה"כ לכל הפרויקטים', bold: true, size: 22, color: '1F6F78' }, { before: 160, after: 60 }));
+    parts.push(para({ text: 'סה"כ לכל הפרויקטים', bold: true, size: 22, color: 'D9731A' }, { before: 160, after: 60 }));
     parts.push(table([
       { header: true, cells: [{ text: 'תקצוב שצפוי להתקבל', align: 'left' }, { text: 'התקבל לפי מכתב זכאות', align: 'left' }, { text: 'הוצאות הרשות (אבטחה + סייעות)', align: 'left' }, { text: 'הפרש בין צפי למכתב', align: 'left' }, { text: 'תשלום למפעיל', align: 'left' }] },
       { total: true, cells: [{ text: nis(grand.ours), align: 'left' }, { text: nis(grand.ministry), align: 'left' }, { text: nis(grand.security + grand.authAides), align: 'left' }, { text: Math.abs(grand.diff) < 2 ? '-' : nis(grand.diff), align: 'left', color: grand.diff > 0 ? 'B42318' : grand.diff < -1 ? '1F7A4D' : undefined }, { text: nis(grand.pay), align: 'left' }] },
@@ -146,7 +146,7 @@ function buildBody(client, L, uncovered) {
 
   // הערות קצרות — רק פערים מהותיים לחובת הלקוח
   if (findings.length) {
-    parts.push(para({ text: 'הערות', bold: true, size: 22, color: '1F6F78' }, { before: 160, after: 60 }));
+    parts.push(para({ text: 'הערות', bold: true, size: 22, color: 'D9731A' }, { before: 160, after: 60 }));
     for (const f of findings.sort((a, b) => b.diff - a.diff).slice(0, 8)) {
       parts.push(para([{ text: `${f.r.name}${f.rep.framework !== 'gardens' ? ` (${f.rep.label})` : ` (${f.rep.label})`}: `, bold: true }, { text: `אושר ${nis(f.r.ministry)} מול צפי של ${nis(f.r.ours)} — פחות ${nis(f.diff)}${f.r.why ? `. ${f.r.why}` : ''}.` }], { bullet: true }));
     }

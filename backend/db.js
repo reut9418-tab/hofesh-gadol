@@ -255,7 +255,7 @@ async function migrate(db) {
     payment_total ${NUM}, payment_aides ${NUM}, baskets TEXT
   )`);
   await db.exec('CREATE INDEX IF NOT EXISTS entitlement_items_letter ON entitlement_items (letter_id)');
-  for (const c of ['program TEXT', 'note TEXT']) await add('entitlement_items', c); // תשפ"ו: תקופה לכל מוסד; הערה (אין זכאות)
+  for (const c of ['program TEXT', 'note TEXT', 'kids_detail TEXT']) await add('entitlement_items', c); // תשפ"ו: תקופה לכל מוסד; הערה (אין זכאות); פירוט ילדים רגיל/מיוחד
   await add('entitlement_letters', 'extras TEXT'); // תוספות לזכאות (רכז רשותי, סייעות)
   // הטבלאות שנוצרו לפני התיקון (14.12) עם REAL — מומרות (אידמפוטנטי)
   if (pg) {

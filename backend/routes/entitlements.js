@@ -17,7 +17,16 @@ function explainShortfall(it, baskets, ours, ministry) {
   if (it.note) return it.note; // המשרד נימק בעצמו (למשל מכינה מתחת למינימום משתתפים)
   const parts = [];
   const rep = Number(it.kids_reported), ctl = Number(it.kids_control), elg = Number(it.kids_eligible);
-  if (rep > 0 && elg > 0 && elg < rep - 0.5) parts.push(`בקרת שטח: לתקצוב ${Math.round(elg)} ילדים מתוך ${Math.round(rep)} שדווחו${ctl > 0 && ctl < rep - 0.5 ? ` (נספרו ${Math.round(ctl)} בבקרה)` : ''}`);
+  let kd = null; try { kd = it.kids_detail ? JSON.parse(it.kids_detail) : null; } catch { kd = null; }
+  const n = (v) => Math.round(Number(v) || 0);
+  if (kd && kd.reported && kd.eligible) {
+    // פירוט לפי חינוך רגיל / מיוחד — כמו במכתב ("ילדים זכאים לאחר הפחתה ובקרה")
+    const kids = [];
+    const dr = n(kd.reported.regular) - n(kd.eligible.regular), ds = n(kd.reported.special) - n(kd.eligible.special);
+    if (dr > 0) kids.push(`הוכרו ${n(kd.eligible.regular)} מתוך ${n(kd.reported.regular)} ילדי חינוך רגיל${kd.control && n(kd.control.regular) < n(kd.reported.regular) ? ` (בבקרה נספרו ${n(kd.control.regular)})` : ''}`);
+    if (ds > 0) kids.push(n(kd.eligible.special) === 0 ? `${n(kd.reported.special)} ילדי חינוך מיוחד שדווחו לא הוכרו כלל${kd.control && !n(kd.control.special) ? ' (בבקרה לא נספרו ילדי חינוך מיוחד)' : ''}` : `הוכרו ${n(kd.eligible.special)} מתוך ${n(kd.reported.special)} ילדי חינוך מיוחד`);
+    if (kids.length) parts.push(`בקרת שטח: ${kids.join('; ')}`);
+  } else if (rep > 0 && elg > 0 && elg < rep - 0.5) parts.push(`בקרת שטח: לתקצוב ${Math.round(elg)} ילדים מתוך ${Math.round(rep)} שדווחו${ctl > 0 && ctl < rep - 0.5 ? ` (נספרו ${Math.round(ctl)} בבקרה)` : ''}`);
   else if (rep > 0 && ctl > 0 && ctl < rep - 0.5) parts.push(`בקרת שטח: נספרו ${Math.round(ctl)} ילדים מתוך ${Math.round(rep)} שדווחו`);
   const over = Object.entries(baskets || {})
     .filter(([k, v]) => k !== 'total' && k !== 'activity_total' && v && v.actual != null && v.recognized != null && v.actual > v.recognized + 50)
@@ -101,15 +110,16 @@ router.post('/clients/:clientId/entitlement-letters', upload.single('file'), ah(
   await db.prepare('INSERT INTO entitlement_letter_blobs (letter_id, data) VALUES (?, ?)').run(letterId, req.file.buffer);
   for (let i = 0; i < parsed.items.length; i += 25) {
     const chunk = parsed.items.slice(i, i + 25);
-    const ph = chunk.map(() => `(${Array(20).fill('?').join(',')})`).join(',');
+    const ph = chunk.map(() => `(${Array(21).fill('?').join(',')})`).join(',');
     await db.prepare(
       `INSERT INTO entitlement_items (letter_id, report_id, framework, status_type, symbol, name, days, staffing_ok, kids_reported, kids_control, kids_eligible,
-         net_actual, net_normative, flex_addition, state_share, payment_total, payment_aides, baskets, program, note) VALUES ${ph}`
+         net_actual, net_normative, flex_addition, state_share, payment_total, payment_aides, baskets, program, note, kids_detail) VALUES ${ph}`
     ).run(...chunk.flatMap((it) => [letterId, it.reportId, it.framework, it.status, it.symbol, it.name, it.days ?? null, it.staffingOk == null ? null : (it.staffingOk ? 1 : 0),
       it.kidsReported ? (it.kidsReported.regular || 0) + (it.kidsReported.special || 0) : null,
       it.kidsControl ? (it.kidsControl.regular || 0) + (it.kidsControl.special || 0) : null,
       it.kidsEligible ? (it.kidsEligible.regular || 0) + (it.kidsEligible.special || 0) : null,
-      it.netActual ?? null, it.netNormative ?? null, it.flexAddition ?? null, it.stateShare ?? null, it.paymentTotal ?? null, it.paymentAides ?? 0, JSON.stringify(it.baskets || {}), it.program || null, it.note || null]));
+      it.netActual ?? null, it.netNormative ?? null, it.flexAddition ?? null, it.stateShare ?? null, it.paymentTotal ?? null, it.paymentAides ?? 0, JSON.stringify(it.baskets || {}), it.program || null, it.note || null,
+      JSON.stringify({ reported: it.kidsReported || null, control: it.kidsControl || null, eligible: it.kidsEligible || null })]));
   }
   const assigned = parsed.items.filter((i) => i.reportId).length;
   res.status(201).json({ ok: true, letterId, items: parsed.items.length, assigned, program, authority: parsed.authority, totalEntitlement: parsed.totalEntitlement, warnings: parsed.warnings });
