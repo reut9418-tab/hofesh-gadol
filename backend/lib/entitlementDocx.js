@@ -110,7 +110,7 @@ function buildBody(client, L, uncovered) {
       if (r.significant && diff > 0) findings.push({ rep, r: { ...r, ours: own, ministry: ministryOwn }, diff });
     }
     for (const n of rep.notInLetter || []) rows.push({ cells: [{ text: '' }, { text: n.name || '—' }, { text: n.symbol || '' }, { text: nis(n.ours), align: 'left' }, { text: 'לא במכתב', align: 'left', color: 'B42318' }, { text: '' }, { text: '' }, { text: '' }, { text: '' }, { text: '' }, { text: '' }] });
-    rows.push({ total: true, cells: [{ text: 'סה"כ', span: 3 }, { text: nis(t.ours), align: 'left' }, { text: nis(t.ministry), align: 'left' }, { text: t.security ? nis(t.security) : '', align: 'left' }, { text: t.authAides ? nis(t.authAides) : '', align: 'left' }, { text: t.medAides ? nis(t.medAides) : '', align: 'left' }, { text: t.overhead ? nis(t.overhead) : '', align: 'left' }, { text: Math.abs(t.diff) < 1 ? '-' : nis(t.diff), align: 'left', color: t.diff > 0 ? 'B42318' : t.diff < -1 ? '1F7A4D' : undefined }, { text: nis(t.pay), align: 'left' }] });
+    rows.push({ total: true, cells: [{ text: 'סה"כ', span: 3 }, { text: nis(t.ours), align: 'left' }, { text: nis(t.ministry), align: 'left' }, { text: t.security ? nis(t.security) : '', align: 'left' }, { text: t.authAides ? nis(t.authAides) : '', align: 'left' }, { text: t.medAides ? nis(t.medAides) : '', align: 'left' }, { text: t.overhead ? nis(t.overhead) : '', align: 'left' }, { text: Math.abs(t.diff) < 2 ? '-' : nis(t.diff), align: 'left', color: t.diff > 0 ? 'B42318' : t.diff < -1 ? '1F7A4D' : undefined }, { text: nis(t.pay), align: 'left' }] });
     parts.push(table(rows, W));
     for (const k of Object.keys(grand)) grand[k] += t[k];
   }
@@ -118,7 +118,7 @@ function buildBody(client, L, uncovered) {
     parts.push(para({ text: 'סה"כ לכל הפרויקטים', bold: true, size: 22, color: '1F6F78' }, { before: 160, after: 60 }));
     parts.push(table([
       { header: true, cells: [{ text: 'תקצוב שצפוי להתקבל', align: 'left' }, { text: 'התקבל לפי מכתב זכאות', align: 'left' }, { text: 'הוצאות הרשות (אבטחה + סייעות)', align: 'left' }, { text: 'הפרש בין צפי למכתב', align: 'left' }, { text: 'תשלום למפעיל', align: 'left' }] },
-      { total: true, cells: [{ text: nis(grand.ours), align: 'left' }, { text: nis(grand.ministry), align: 'left' }, { text: nis(grand.security + grand.authAides), align: 'left' }, { text: Math.abs(grand.diff) < 1 ? '-' : nis(grand.diff), align: 'left', color: grand.diff > 0 ? 'B42318' : grand.diff < -1 ? '1F7A4D' : undefined }, { text: nis(grand.pay), align: 'left' }] },
+      { total: true, cells: [{ text: nis(grand.ours), align: 'left' }, { text: nis(grand.ministry), align: 'left' }, { text: nis(grand.security + grand.authAides), align: 'left' }, { text: Math.abs(grand.diff) < 2 ? '-' : nis(grand.diff), align: 'left', color: grand.diff > 0 ? 'B42318' : grand.diff < -1 ? '1F7A4D' : undefined }, { text: nis(grand.pay), align: 'left' }] },
     ], [2000, 2000, 2200, 1800, 1800]));
   }
   parts.push(para({ text: '"תקצוב שצפוי להתקבל" — לפי דוח הביצוע שהגשנו; "התקבל לפי מכתב זכאות" — הסכום שאישר המשרד; "אבטחה" ו"סייעות רשות" — הוצאות שהרשות משלמת ישירות ומנכה מההעברה; "תקורה" — תקורת הניהול והתפעול הכלולה בסכום; "תשלום למפעיל" — הסכום שהרשות אמורה להעביר למפעיל (לפי המכתב בניכוי הוצאות הרשות).', size: 17, color: '667085' }, { before: 100, after: 160 }));
