@@ -438,7 +438,7 @@ export type EntitlementBasket = { actual: number | null; normative: number | nul
 export type EntitlementExtra = { label: string; final: number | null; completion: number | null };
 export type EntitlementRow = {
   note?: string | null;
-  operators?: { client: string; ours: number }[] | null;
+  operators?: { client: string; ours: number; ministry?: number | null }[] | null;
   itemId: number; symbol: string | null; name: string; statusType: string | null;
   ministry: number | null; ministryAides: number; ours: number | null; oursAides: number; diff: number | null; pct: number | null; significant: boolean;
   kids: { reported: number | null; control: number | null; eligible: number | null; ours: number | null };

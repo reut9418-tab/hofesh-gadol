@@ -71,19 +71,16 @@ const pctText = (pct) => (pct == null ? '' : `${pct > 0 ? '+' : ''}${Math.round(
 function buildBody(client, L, uncovered) {
   const today = new Date().toLocaleDateString('he-IL', { day: 'numeric', month: 'long', year: 'numeric' });
   const who = L.authority && client.name && !client.name.includes(L.authority) ? `${client.name} — ${L.authority}` : client.name;
-  const tot = (L.summaries || []).find((s) => s.status === 'סה"כ')?.amounts;
-  const final = tot?.final ?? L.totalEntitlement;
   const n0 = (v) => Number(v) || 0;
   const parts = [];
   parts.push(para([{ text: 'גוטליב את ביטון, רו"ח', bold: true, size: 24, color: '1F6F78' }, { text: `   ·   ${today}`, size: 20, color: '667085' }], { border: true, after: 240 }));
   parts.push(para([{ text: 'לכבוד: ', bold: true }, { text: who || '' }], { after: 60 }));
   parts.push(para([{ text: 'הנדון: ', bold: true }, { text: `תוכנית החופש הגדול — מכתב הזכאות של משרד החינוך${L.authority ? ` — ${L.authority}` : ''}`, bold: true }], { after: 200 }));
   parts.push(para('שלום רב,'));
-  parts.push(para(`${L.letterDate ? `בתאריך ${heDate(L.letterDate)} ` : ''}התקבל מכתב הזכאות של משרד החינוך${L.authority ? ` לרשות ${L.authority}` : ''}${final != null ? `, בסך כולל של ${nis(final)} לרשות` : ''}. להלן הסכומים שאושרו למוסדות שבהפעלתכם מול התקצוב שצפינו, והסכום לתשלום למפעיל:`));
+  parts.push(para(`${L.letterDate ? `בתאריך ${heDate(L.letterDate)} ` : ''}התקבל מכתב הזכאות של משרד החינוך${L.authority ? ` לרשות ${L.authority}` : ''}${L.submittedAt ? `, בעקבות דוחות הביצוע שהוגשו בתאריך ${heDate(L.submittedAt)}` : ''}. להלן הסכומים שאושרו למוסדות שבהפעלתכם מול התקצוב שצפינו, והסכום לתשלום למפעיל:`));
 
   const H = ['מעמד', 'שם מסגרת', 'סמל מוסד', 'תקצוב שצפוי להתקבל', 'התקבל לפי מכתב זכאות', 'אבטחה', 'סייעות רשות', 'סייעות רפואיות', 'תקורה', 'הפרש בין צפי למכתב', 'תשלום למפעיל'];
   const W = [700, 1800, 750, 1000, 1000, 750, 800, 750, 800, 1150, 1100];
-  let shared = false;
   const grand = { ours: 0, ministry: 0, security: 0, authAides: 0, medAides: 0, overhead: 0, diff: 0, pay: 0 };
   const findings = [];
   for (const rep of L.reports || []) {
@@ -93,19 +90,19 @@ function buildBody(client, L, uncovered) {
     for (const r of rep.rows || []) {
       // תשלום למפעיל = לפי המכתב פחות הוצאות הרשות (אבטחה, סייעות רשות) — כמו בקובץ של רעות
       // גנים עם כמה מפעילים: המכתב מרכז את כל גני הרשות — חלק הלקוח לפי משקלו בצפי (אומדן, מסומן *)
-      const own = r.operators ? r.operators.find((o) => o.client === client.name)?.ours ?? null : r.ours;
-      const share = r.operators && r.ours ? n0(own) / n0(r.ours) : 1;
-      const ministryOwn = r.ministry == null ? null : r.operators ? Math.round(n0(r.ministry) * share) : n0(r.ministry);
-      if (r.operators) shared = true;
+      // גנים עם כמה מפעילים: התקבל הכל — כל מפעיל מקבל את הצפי שלו; הוכר פחות — הפחתה יחסית (מחושב בראוט)
+      const me = r.operators ? r.operators.find((o) => o.client === client.name) : null;
+      const own = r.operators ? (me?.ours ?? null) : r.ours;
+      const ministryOwn = r.ministry == null ? null : r.operators ? (me?.ministry ?? null) : n0(r.ministry);
       const pay = ministryOwn == null ? null : ministryOwn - n0(r.security) - n0(r.authorityAides);
       const diff = own != null && ministryOwn != null ? n0(own) - ministryOwn : null; // צפי פחות מכתב (שלילי = קיבלנו יותר)
       t.ours += n0(own); t.ministry += n0(ministryOwn); t.security += n0(r.security); t.authAides += n0(r.authorityAides); t.medAides += n0(r.ministryAides); t.overhead += n0(r.overhead); t.diff += n0(diff); t.pay += n0(pay);
       const color = diff == null || Math.abs(diff) < 1 ? undefined : diff > 0 ? 'B42318' : '1F7A4D';
       rows.push({ cells: [
         { text: r.statusType || '' },
-        { runs: [{ text: r.name || '—', size: 20 }, ...(r.note ? [{ text: ` — ${r.note}`, size: 17, color: 'B42318' }] : []), ...(r.operators ? [{ text: ` (במכתב ${nis(r.ministry)} לכל גני הרשות: ${r.operators.map((o) => `${o.client} ${nis(o.ours)}`).join(' + ')})`, size: 17, color: '667085' }] : [])] },
+        { runs: [{ text: r.name || '—', size: 20 }, ...(r.note ? [{ text: ` — ${r.note}`, size: 17, color: 'B42318' }] : [])] },
         { text: r.symbol || '' },
-        { text: nis(own), align: 'left' }, { text: (r.operators ? '* ' : '') + nis(ministryOwn), align: 'left' },
+        { text: nis(own), align: 'left' }, { text: nis(ministryOwn), align: 'left' },
         { text: n0(r.security) ? nis(r.security) : '', align: 'left' }, { text: n0(r.authorityAides) ? nis(r.authorityAides) : '', align: 'left' },
         { text: n0(r.ministryAides) ? nis(r.ministryAides) : '', align: 'left' }, { text: n0(r.overhead) ? nis(r.overhead) : '', align: 'left' },
         { text: diff == null ? '—' : Math.abs(diff) < 1 ? '-' : nis(diff), align: 'left', color, bold: !!r.significant },
@@ -126,7 +123,6 @@ function buildBody(client, L, uncovered) {
     ], [2000, 2000, 2200, 1800, 1800]));
   }
   parts.push(para({ text: '"תקצוב שצפוי להתקבל" — לפי דוח הביצוע שהגשנו; "התקבל לפי מכתב זכאות" — הסכום שאישר המשרד; "אבטחה" ו"סייעות רשות" — הוצאות שהרשות משלמת ישירות ומנכה מההעברה; "תקורה" — תקורת הניהול והתפעול הכלולה בסכום; "תשלום למפעיל" — הסכום שהרשות אמורה להעביר למפעיל (לפי המכתב בניכוי הוצאות הרשות).', size: 17, color: '667085' }, { before: 100, after: 160 }));
-  if (shared) parts.push(para({ text: '* גני הילדים: מכתב הזכאות מרכז את כל גני הרשות בסכום אחד לכל המפעילים; חלק הלקוח חושב לפי משקלו בתקצוב הצפוי (אומדן) — החלוקה בפועל נקבעת ברשות.', size: 17, color: '667085' }, { after: 160 }));
   if (uncovered && uncovered.length) parts.push(para({ text: `פרויקטים שאינם מופיעים במכתב: ${uncovered.map((u) => u.label).join('; ')}.`, size: 18, color: '667085' }));
 
   // הערות קצרות — רק פערים מהותיים לחובת הלקוח

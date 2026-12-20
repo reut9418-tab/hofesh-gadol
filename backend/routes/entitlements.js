@@ -149,6 +149,13 @@ async function buildEntitlements(db, client, onlyLetterId, withCosts = false) {
           if (others.length) {
             operators = [{ client: client.name, ours: r2(ours) }, ...others.map((g) => ({ client: g.client_name, ours: r2(Number(g.pay)) }))];
             ours = r2(ours + others.reduce((t, g) => t + Number(g.pay), 0));
+            // חלוקת סכום המכתב בין המפעילים (רעות 20.12): התקבל הכל — כל מפעיל מקבל את מה שציפה;
+            // הוכר פחות (בקרות שטח) — ההפחתה יחסית לכל מפעיל לפי משקלו בצפי
+            const mTot = it.payment_total != null ? Number(it.payment_total) : null;
+            if (mTot != null && ours > 0) {
+              const full = mTot >= ours - 1;
+              for (const o of operators) o.ministry = r2(full ? o.ours : mTot * (o.ours / ours));
+            }
           }
         }
         const ministry = it.payment_total != null ? Number(it.payment_total) : null;
