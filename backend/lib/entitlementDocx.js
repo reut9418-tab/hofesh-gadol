@@ -27,12 +27,16 @@ function run(r) {
 /* פסקה: runs = מחרוזת / ריצה / מערך ריצות. opts: align (right|center|left|both), after (twips), before, shade (צבע רקע), bullet */
 function para(runs, opts = {}) {
   const list = Array.isArray(runs) ? runs : [runs];
-  const pp = ['<w:bidi/>'];
+  // סדר האלמנטים ב-pPr מחייב לפי הסכמה (numPr, pBdr, shd, bidi, spacing, jc) — אחרת Word מתעלם מ-bidi והמכתב יוצא משמאל לימין
+  const pp = [];
   if (opts.bullet) pp.push('<w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>');
-  pp.push(`<w:spacing w:before="${opts.before ?? 0}" w:after="${opts.after ?? 120}" w:line="276" w:lineRule="auto"/>`);
-  if (opts.shade) pp.push(`<w:shd w:val="clear" w:color="auto" w:fill="${opts.shade}"/>`);
   if (opts.border) pp.push('<w:pBdr><w:bottom w:val="single" w:sz="6" w:space="4" w:color="1F6F78"/></w:pBdr>');
-  pp.push(`<w:jc w:val="${opts.align || 'right'}"/>`);
+  if (opts.shade) pp.push(`<w:shd w:val="clear" w:color="auto" w:fill="${opts.shade}"/>`);
+  pp.push('<w:bidi/>');
+  pp.push(`<w:spacing w:before="${opts.before ?? 0}" w:after="${opts.after ?? 120}" w:line="276" w:lineRule="auto"/>`);
+  // בפסקה bidi Word הופך את המשמעות: jc=left = צמוד לימין (ההתחלה), jc=right = צמוד לשמאל — נבדק מול Word עצמו
+  const jc = { right: 'left', left: 'right', center: 'center', both: 'both' }[opts.align || 'right'] || 'left';
+  pp.push(`<w:jc w:val="${jc}"/>`);
   return `<w:p><w:pPr>${pp.join('')}</w:pPr>${list.map(run).join('')}</w:p>`;
 }
 
