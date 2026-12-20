@@ -439,7 +439,7 @@ export type EntitlementExtra = { label: string; final: number | null; completion
 export type EntitlementRow = {
   note?: string | null;
   why?: string;
-  operators?: { client: string; ours: number; ministry?: number | null }[] | null;
+  operators?: { client: string; ours: number; ministry?: number; kids?: number; why?: string | null }[] | null;
   itemId: number; symbol: string | null; name: string; statusType: string | null;
   ministry: number | null; ministryAides: number; ours: number | null; oursAides: number; diff: number | null; pct: number | null; significant: boolean;
   kids: { reported: number | null; control: number | null; eligible: number | null; ours: number | null };

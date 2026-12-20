@@ -144,7 +144,8 @@ async function buildEntitlements(db, client, onlyLetterId, withCosts = false) {
     // גנים: המכתב מרכז את כל הגנים ברשות — כשיש לנו כמה מפעילים באותה רשות (למשל מתנ"ס + בית מורשת במעלה אדומים)
     // משווים את סכום המכתב מול סכום כל דוחות הגנים שלנו באותה רשות ותקופה
     const allGardens = L.authority_name ? await db.prepare(`SELECT r.id, r.client_id, r.program, c.name client_name, a.name auth_name,
-        (SELECT SUM(i.payment_total) FROM institutions i WHERE i.report_id = r.id) pay
+        (SELECT SUM(i.payment_total) FROM institutions i WHERE i.report_id = r.id) pay,
+        (SELECT SUM(i.children_count) FROM institutions i WHERE i.report_id = r.id) kids
       FROM reports r JOIN clients c ON c.id = r.client_id LEFT JOIN authorities a ON a.id = r.authority_id WHERE r.framework = 'gardens'`).all() : [];
     const sameAuth = (name) => name && L.authority_name && (name.includes(L.authority_name) || L.authority_name.includes(name));
     const reportsOut = [];
@@ -174,14 +175,30 @@ async function buildEntitlements(db, client, onlyLetterId, withCosts = false) {
         if (it.framework === 'gardens' && ours != null) {
           const others = allGardens.filter((g) => g.id !== rid && g.program === report.program && (sameAuth(g.auth_name) || sameAuth(g.client_name)) && g.pay != null);
           if (others.length) {
-            operators = [{ client: client.name, ours: r2(ours) }, ...others.map((g) => ({ client: g.client_name, ours: r2(Number(g.pay)) }))];
+            const myKids = Number(allGardens.find((g) => g.id === rid)?.kids) || 0;
+            operators = [{ client: client.name, ours: r2(ours), kids: myKids }, ...others.map((g) => ({ client: g.client_name, ours: r2(Number(g.pay)), kids: Number(g.kids) || 0 }))];
             ours = r2(ours + others.reduce((t, g) => t + Number(g.pay), 0));
             // חלוקת סכום המכתב בין המפעילים (רעות 20.12): התקבל הכל — כל מפעיל מקבל את מה שציפה;
             // הוכר פחות (בקרות שטח) — ההפחתה יחסית לכל מפעיל לפי משקלו בצפי
             const mTot = it.payment_total != null ? Number(it.payment_total) : null;
             if (mTot != null && ours > 0) {
-              const full = mTot >= ours - 1;
-              for (const o of operators) o.ministry = r2(full ? o.ours : mTot * (o.ours / ours));
+              // מעלה אדומים 20.12 (רעות): המשרד הכיר ב-1,307 ילדים — בדיוק דוח המתנ"ס (1,306) — כלומר הרשות הגישה
+              // רק דוח אחד ולא איחדה את דוחות המפעילים. מזהים לפי מספר הילדים הזכאים במכתב מול הילדים של כל מפעיל:
+              // כשהוא תואם מפעיל אחד (±2%) וקטן בהרבה מסך כולם — אותו מפעיל מקבל את סכום המכתב, האחרים 0 עם הסבר
+              const elig = Number(it.kids_eligible) || 0, kidsAll = operators.reduce((t, o) => t + o.kids, 0);
+              const near = (a, b) => b > 0 && Math.abs(a - b) <= Math.max(3, 0.02 * b);
+              const only = elig > 0 && kidsAll > 0 && !near(elig, kidsAll) && operators.filter((o) => near(elig, o.kids));
+              if (only && only.length === 1) {
+                const inc = only[0];
+                for (const o of operators) {
+                  if (o === inc) { o.ministry = r2(mTot); o.why = ''; }
+                  else { o.ministry = 0; o.why = `הדוח של ${o.client} (${o.kids} ילדים) לא נכלל במכתב: המשרד הכיר ב-${elig} ילדים — כמו בדוח של ${inc.client} בלבד (${inc.kids}). נראה שהרשות לא איחדה את דוחות המפעילים; יש לפנות לרשות ולהגיש ערעור`; }
+                }
+                operators.onlyOne = inc.client;
+              } else {
+                const full = mTot >= ours - 1;
+                for (const o of operators) o.ministry = r2(full ? o.ours : mTot * (o.ours / ours));
+              }
             }
           }
         }
@@ -196,7 +213,7 @@ async function buildEntitlements(db, client, onlyLetterId, withCosts = false) {
           kids: { reported: it.kids_reported, control: it.kids_control, eligible: it.kids_eligible, ours: inst ? inst.children_count : null },
           netActual: it.net_actual, netNormative: it.net_normative, flexAddition: it.flex_addition, stateShare: it.state_share, staffingOk: it.staffing_ok,
           baskets, inSystem: !!inst, operators,
-          why: diff != null && diff < -SIGNIFICANT_ABS ? explainShortfall(it, baskets, ours, ministry) : (it.note || ''),
+          why: operators && operators.onlyOne ? (operators.find((o) => o.client === client.name)?.why || `המשרד הכיר רק בדוח של ${operators.onlyOne} (${it.kids_eligible} ילדים); דוחות המפעילים האחרים ברשות לא נכללו`) : diff != null && diff < -SIGNIFICANT_ABS ? explainShortfall(it, baskets, ours, ministry) : (it.note || ''),
           security: baskets.security?.recognized ?? null, overhead: baskets.management?.recognized ?? null,
           authorityAides: r2(it.framework === 'gardens' ? authAidesTotal : (authAides.get(String(it.symbol)) || 0)),
         });

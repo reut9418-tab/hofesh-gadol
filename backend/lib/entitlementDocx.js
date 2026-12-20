@@ -88,8 +88,21 @@ function buildBody(client, L, uncovered) {
   const who = L.authority && client.name && !client.name.includes(L.authority) ? `${client.name} — ${L.authority}` : client.name;
   const n0 = (v) => Number(v) || 0;
   const parts = [];
-  if (fs.existsSync(LOGO_PATH)) parts.push(`<w:p><w:pPr><w:bidi/><w:spacing w:before="0" w:after="60"/><w:jc w:val="left"/></w:pPr>${logoDrawing()}</w:p>`);
-  parts.push(para([{ text: 'גוטליב את ביטון, רו"ח', bold: true, size: 22, color: '4A4440' }, { text: `   ·   ${today}`, size: 20, color: '667085' }], { border: true, after: 240 }));
+  // נייר מכתבים: שורה אחת — לוגו מימין, שם המשרד ותאריך משמאל (טבלה בלי גבולות), ומתחת קו כתום
+  const hasLogo = fs.existsSync(LOGO_PATH);
+  const noBorders = '<w:tblBorders>' + ['top', 'left', 'bottom', 'right', 'insideH', 'insideV'].map((c) => `<w:${c} w:val="nil"/>`).join('') + '</w:tblBorders>';
+  const cell = (w, inner) => `<w:tc><w:tcPr><w:tcW w:w="${w}" w:type="dxa"/><w:vAlign w:val="center"/></w:tcPr>${inner}</w:tc>`;
+  const PAGE_W = 10106; // רוחב השורה בעמוד לאורך עם שוליים של 900
+  const rightCell = hasLogo
+    ? cell(2600, `<w:p><w:pPr><w:bidi/><w:spacing w:before="0" w:after="0"/><w:jc w:val="left"/></w:pPr>${logoDrawing()}</w:p>`)
+    : cell(2600, para([{ text: 'גוטליב את ביטון, רו"ח', bold: true, size: 24, color: '4A4440' }], { after: 0 }));
+  const leftCell = cell(PAGE_W - 2600, para([
+    { text: hasLogo ? 'גוטליב את ביטון, רו"ח' : '', bold: true, size: 20, color: '4A4440' },
+    { text: hasLogo ? '   ·   ' : '', size: 20, color: '667085' },
+    { text: today, size: 20, color: '667085' },
+  ], { align: 'left', after: 0 }));
+  parts.push(`<w:tbl><w:tblPr><w:bidiVisual/><w:tblW w:w="${PAGE_W}" w:type="dxa"/><w:jc w:val="right"/>${noBorders}<w:tblLayout w:type="fixed"/><w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="0" w:type="dxa"/><w:bottom w:w="0" w:type="dxa"/><w:right w:w="0" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid><w:gridCol w:w="2600"/><w:gridCol w:w="${PAGE_W - 2600}"/></w:tblGrid><w:tr><w:trPr><w:cantSplit/></w:trPr>${rightCell}${leftCell}</w:tr></w:tbl>`);
+  parts.push(para([{ text: '', size: 8 }], { border: true, after: 240 }));
   parts.push(para([{ text: 'לכבוד: ', bold: true }, { text: who || '' }], { after: 60 }));
   parts.push(para([{ text: 'הנדון: ', bold: true }, { text: `תוכנית החופש הגדול — מכתב הזכאות של משרד החינוך${L.authority ? ` — ${L.authority}` : ''}`, bold: true }], { after: 200 }));
   parts.push(para('שלום רב,'));
@@ -98,7 +111,7 @@ function buildBody(client, L, uncovered) {
   const H = ['מעמד', 'שם מסגרת', 'סמל', 'תקצוב שצפוי להתקבל', 'התקבל לפי מכתב זכאות', 'אבטחה', 'סייעות רשות', 'סייעות רפואיות', 'תקורה', 'הפרש בין צפי למכתב', 'תשלום למפעיל', 'הסבר לפער'];
   const W = [600, 1150, 720, 900, 900, 640, 820, 640, 820, 880, 900, 1130]; // 10,100 twips — רוחב העמוד לאורך בשוליים של 900
   // בטבלה — הסבר קצר (בלי פירוט הסלים); הפירוט המלא ברשימת ההערות
-  const shortWhy = (w) => String(w || '').replace(/הוצאות מעל התקציב הנורמטיבי שלא הוכרו \(₪([\d,]+)\):[^;]*/g, 'הוצאות מעל הנורמטיבי שלא הוכרו ₪$1').replace(/בקרת שטח: לתקצוב (\d+) ילדים מתוך (\d+) שדווחו(?: \([^)]*\))?/g, 'בקרת שטח: $1 מתוך $2 ילדים').replace(/ \(בבקרה[^)]*\)/g, '').replace(/הוכרו (\d+) מתוך (\d+) ילדי חינוך רגיל/g, 'חינוך רגיל $1 מתוך $2').replace(/(\d+) ילדי חינוך מיוחד שדווחו לא הוכרו כלל/g, 'חינוך מיוחד: $1 ילדים לא הוכרו').replace(/הוכרו (\d+) מתוך (\d+) ילדי חינוך מיוחד/g, 'חינוך מיוחד $1 מתוך $2');
+  const shortWhy = (w) => String(w || '').replace(/הוצאות מעל התקציב הנורמטיבי שלא הוכרו \(₪([\d,]+)\):[^;]*/g, 'הוצאות מעל הנורמטיבי שלא הוכרו ₪$1').replace(/בקרת שטח: לתקצוב (\d+) ילדים מתוך (\d+) שדווחו(?: \([^)]*\))?/g, 'בקרת שטח: $1 מתוך $2 ילדים').replace(/ \(בבקרה[^)]*\)/g, '').replace(/הוכרו (\d+) מתוך (\d+) ילדי חינוך רגיל/g, 'חינוך רגיל $1 מתוך $2').replace(/(\d+) ילדי חינוך מיוחד שדווחו לא הוכרו כלל/g, 'חינוך מיוחד: $1 ילדים לא הוכרו').replace(/הוכרו (\d+) מתוך (\d+) ילדי חינוך מיוחד/g, 'חינוך מיוחד $1 מתוך $2').replace(/^הדוח של (.+?) \((\d+) ילדים\) לא נכלל במכתב: המשרד הכיר ב-(\d+) ילדים — כמו בדוח של (.+?) בלבד \((\d+)\)\..*$/s, 'הדוח שלכם ($2 ילדים) לא נכלל במכתב — המשרד הכיר רק בדוח של $4 ($3 ילדים)');
   const grand = { ours: 0, ministry: 0, security: 0, authAides: 0, medAides: 0, overhead: 0, diff: 0, pay: 0 };
   const findings = [];
   for (const rep of L.reports || []) {
@@ -112,22 +125,26 @@ function buildBody(client, L, uncovered) {
       const me = r.operators ? r.operators.find((o) => o.client === client.name) : null;
       const own = r.operators ? (me?.ours ?? null) : r.ours;
       const ministryOwn = r.ministry == null ? null : r.operators ? (me?.ministry ?? null) : n0(r.ministry);
-      const pay = ministryOwn == null ? null : ministryOwn - n0(r.security) - n0(r.authorityAides);
+      const whyOwn = me && me.why != null ? me.why : r.why;
+      // גנים עם כמה מפעילים: גם הוצאות הרשות והתקורה במכתב הן לכל הרשות — חלק הלקוח לפי משקלו בסכום המכתב
+      const share = r.operators && n0(r.ministry) > 0 && ministryOwn != null ? ministryOwn / n0(r.ministry) : 1;
+      const sec = n0(r.security) * share, aAides = n0(r.authorityAides) * share, mAides = n0(r.ministryAides) * share, ovh = n0(r.overhead) * share;
+      const pay = ministryOwn == null ? null : ministryOwn - sec - aAides;
       const diff = own != null && ministryOwn != null ? n0(own) - ministryOwn : null; // צפי פחות מכתב (שלילי = קיבלנו יותר)
-      t.ours += n0(own); t.ministry += n0(ministryOwn); t.security += n0(r.security); t.authAides += n0(r.authorityAides); t.medAides += n0(r.ministryAides); t.overhead += n0(r.overhead); t.diff += n0(diff); t.pay += n0(pay);
+      t.ours += n0(own); t.ministry += n0(ministryOwn); t.security += sec; t.authAides += aAides; t.medAides += mAides; t.overhead += ovh; t.diff += n0(diff); t.pay += n0(pay);
       const color = diff == null || Math.abs(diff) < 1 ? undefined : diff > 0 ? 'B42318' : '1F7A4D';
       rows.push({ cells: [
         { text: r.statusType || '' },
         { runs: [{ text: r.name || '—', size: 16 }, ] },
         { text: r.symbol || '' },
         { text: nis(own), align: 'left' }, { text: nis(ministryOwn), align: 'left' },
-        { text: n0(r.security) ? nis(r.security) : '', align: 'left' }, { text: n0(r.authorityAides) ? nis(r.authorityAides) : '', align: 'left' },
-        { text: n0(r.ministryAides) ? nis(r.ministryAides) : '', align: 'left' }, { text: n0(r.overhead) ? nis(r.overhead) : '', align: 'left' },
+        { text: sec ? nis(sec) : '', align: 'left' }, { text: aAides ? nis(aAides) : '', align: 'left' },
+        { text: mAides ? nis(mAides) : '', align: 'left' }, { text: ovh ? nis(ovh) : '', align: 'left' },
         { text: diff == null ? '—' : Math.abs(diff) < 1 ? '-' : nis(diff), align: 'left', color, bold: !!r.significant },
         { text: pay == null ? '—' : nis(pay), align: 'left', bold: true },
-        { runs: [{ text: diff != null && diff > 1 ? shortWhy(r.why) : '', size: 14, color: '475467' }] },
+        { runs: [{ text: diff != null && diff > 1 ? shortWhy(whyOwn) : '', size: 14, color: '475467' }] },
       ] });
-      if (r.significant && diff > 0) findings.push({ rep, r: { ...r, ours: own, ministry: ministryOwn }, diff });
+      if ((r.significant || (me && me.why)) && diff > 0) findings.push({ rep, r: { ...r, ours: own, ministry: ministryOwn, why: whyOwn }, diff });
     }
     for (const n of rep.notInLetter || []) rows.push({ cells: [{ text: '' }, { text: n.name || '—' }, { text: n.symbol || '' }, { text: nis(n.ours), align: 'left' }, { text: 'לא במכתב', align: 'left', color: 'B42318' }, { text: '' }, { text: '' }, { text: '' }, { text: '' }, { text: '' }, { text: '' }, { text: '' }] });
     rows.push({ total: true, cells: [{ text: 'סה"כ', span: 3 }, { text: nis(t.ours), align: 'left' }, { text: nis(t.ministry), align: 'left' }, { text: t.security ? nis(t.security) : '', align: 'left' }, { text: t.authAides ? nis(t.authAides) : '', align: 'left' }, { text: t.medAides ? nis(t.medAides) : '', align: 'left' }, { text: t.overhead ? nis(t.overhead) : '', align: 'left' }, { text: Math.abs(t.diff) < 2 ? '-' : nis(t.diff), align: 'left', color: t.diff > 0 ? 'B42318' : t.diff < -1 ? '1F7A4D' : undefined }, { text: nis(t.pay), align: 'left' }, { text: '' }] });
