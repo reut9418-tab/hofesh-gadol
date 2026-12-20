@@ -12,9 +12,9 @@ const fmt = (n: number | null | undefined, d = 0) =>
 const dateHe = (s: string | null | undefined) => (s ? new Date(s).toLocaleDateString('he-IL') : '—');
 const BASKET_HE: Record<string, string> = {
   instruction: 'שכר צוות / מובילות', coordinator: 'שכר רכזים', deputy: 'שכר סגני רכזים', enrichment: 'העשרה', security: 'אבטחה',
-  breakfast: 'ארוחת בוקר', scholarships: 'מלגות להורים', activity_total: 'סה"כ הוצאות לפעילות', management: 'ניהול ותפעול', overhead: 'תקורה 7%', total: 'סה"כ',
+  breakfast: 'ארוחת בוקר', scholarships: 'מלגות להורים', outdoor: 'פעילות חוץ', ai: 'AI', activity_total: 'סה"כ הוצאות לפעילות', management: 'ניהול ותפעול', overhead: 'תקורה 7%', total: 'סה"כ',
 };
-const BASKET_ORDER = ['instruction', 'coordinator', 'deputy', 'enrichment', 'security', 'breakfast', 'scholarships', 'activity_total', 'management', 'overhead', 'total'];
+const BASKET_ORDER = ['instruction', 'coordinator', 'deputy', 'enrichment', 'security', 'breakfast', 'scholarships', 'outdoor', 'ai', 'activity_total', 'management', 'overhead', 'total'];
 
 function DiffCell({ diff, pct, significant }: { diff: number | null; pct: number | null; significant: boolean }) {
   if (diff == null) return <span style={{ color: T.inkSoft }}>—</span>;
@@ -108,7 +108,7 @@ function ReportCompare({ rep }: { rep: EntitlementReport }) {
             <Fragment key={r.itemId}>
               <tr style={{ borderTop: `1px solid ${T.line}`, background: r.significant ? T.redBg + '66' : undefined }}>
                 <td style={{ padding: '5px 6px', direction: 'ltr', textAlign: 'right', color: T.inkSoft }}>{r.symbol || '—'}</td>
-                <td style={{ padding: '5px 6px', fontWeight: 600 }}>{r.name || '—'}{r.statusType ? <span style={{ fontWeight: 400, color: T.inkSoft, fontSize: 11 }}> · {r.statusType}</span> : null}</td>
+                <td style={{ padding: '5px 6px', fontWeight: 600 }}>{r.name || '—'}{r.statusType ? <span style={{ fontWeight: 400, color: T.inkSoft, fontSize: 11 }}> · {r.statusType}</span> : null}{r.note ? <div style={{ fontWeight: 400, color: T.red, fontSize: 11 }}>{r.note}</div> : null}{r.operators ? <div style={{ fontWeight: 400, color: T.inkSoft, fontSize: 11 }} title="המכתב מרכז את כל הגנים ברשות — ההשוואה מול סכום כל המפעילים שלנו ברשות">כל המפעילים ברשות: {r.operators.map((o) => `${o.client} ₪${fmt(o.ours)}`).join(' + ')}</div> : null}</td>
                 <td style={{ padding: '5px 6px' }}>₪{fmt(r.ministry)}{r.ministryAides > 0 ? <span style={{ color: T.inkSoft, fontSize: 11 }}> +₪{fmt(r.ministryAides)} סייעות</span> : null}</td>
                 <td style={{ padding: '5px 6px' }}>{r.ours != null ? '₪' + fmt(r.ours) : <span style={{ color: T.amber }} title="אין לשורה זו סכום לתשלום בדוח שלנו">אין נתון</span>}</td>
                 <td style={{ padding: '5px 6px' }}><DiffCell diff={r.diff} pct={r.pct} significant={r.significant} /></td>
@@ -144,9 +144,12 @@ function ReportCompare({ rep }: { rep: EntitlementReport }) {
 
 function LetterCard({ L, onDeleted }: { L: EntitlementLetter; onDeleted: () => void }) {
   const [busy, setBusy] = useState(false);
-  const advance = L.summaries.reduce((s, x) => s + (x.amounts?.advance || 0), 0);
-  const completion = L.summaries.reduce((s, x) => s + (x.amounts?.completion || 0), 0);
-  const final = L.summaries.reduce((s, x) => s + (x.amounts?.final || 0), 0);
+  // תשפ"ו: יש שורת 'סה"כ' במכתב (כולל מכינות ותוספות); תשפ"ה: מסכמים את המעמדים
+  const tot = L.summaries.find((s) => s.status === 'סה"כ')?.amounts;
+  const perStatus = L.summaries.filter((s) => s.status !== 'סה"כ' && !/· סה"כ$/.test(s.status));
+  const advance = tot?.advance ?? perStatus.reduce((s, x) => s + (x.amounts?.advance || 0), 0);
+  const completion = tot?.completion ?? perStatus.reduce((s, x) => s + (x.amounts?.completion || 0), 0);
+  const final = tot?.final ?? perStatus.reduce((s, x) => s + (x.amounts?.final || 0), 0);
   const appealSoon = L.appealDeadline && (new Date(L.appealDeadline).getTime() - Date.now()) < 14 * 86400000;
   return (
     <div style={{ display: 'grid', gap: 10 }}>
@@ -186,12 +189,15 @@ function LetterCard({ L, onDeleted }: { L: EntitlementLetter; onDeleted: () => v
             <th style={{ padding: '3px 8px', fontWeight: 600 }}>לפי בקרה</th><th style={{ padding: '3px 8px', fontWeight: 600 }}>לפי דוח ביצוע</th><th style={{ padding: '3px 8px', fontWeight: 600 }}>סופית</th><th style={{ padding: '3px 8px', fontWeight: 600 }}>השלמה</th>
           </tr></thead>
           <tbody>{L.summaries.filter((s) => s.amounts).map((s) => (
-            <tr key={s.status} style={{ borderTop: `1px solid ${T.line}` }}>
+            <tr key={s.status} style={{ borderTop: `1px solid ${T.line}`, fontWeight: /סה"כ/.test(s.status) ? 700 : 400, background: s.status === 'סה"כ' ? T.tealSoft : undefined }}>
               <td style={{ padding: '3px 8px', fontWeight: 600 }}>{s.status}</td>
               {['original', 'advance', 'byControl', 'byReport', 'final', 'completion'].map((k) => <td key={k} style={{ padding: '3px 8px' }}>₪{fmt(s.amounts?.[k] ?? null)}</td>)}
             </tr>
           ))}</tbody>
         </table>
+      )}
+      {(L.extras || []).some((e) => (e.final || 0) + (e.completion || 0) !== 0) && (
+        <div style={{ fontSize: 11.5, color: T.inkSoft }}>תוספות לזכאות: {(L.extras || []).filter((e) => (e.final || 0) + (e.completion || 0) !== 0).map((e) => `${e.label}: ₪${fmt(e.completion ?? e.final)}`).join(' · ')}</div>
       )}
       {L.warnings.length > 0 && <div style={{ fontSize: 11.5, color: T.amber }}>⚠ {L.warnings.join(' · ')}</div>}
       {L.reports.length === 0 && <div style={{ fontSize: 12.5, color: T.amber }}>לא נמצאו דוחות של הלקוח שמתאימים למוסדות במכתב (לפי מסגרת, תקופה וסמל).</div>}

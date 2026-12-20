@@ -30,21 +30,23 @@ function programOfPeriod(from, to) {
 async function assignItems(db, clientId, letter, items) {
   const program = programOfPeriod(letter.periodFrom, letter.periodTo);
   const reports = await db.prepare(`SELECT r.*, a.name auth_name FROM reports r LEFT JOIN authorities a ON a.id = r.authority_id WHERE r.client_id = ? ORDER BY r.id`).all(clientId);
-  const candidates = (fw) => reports.filter((r) => r.framework === fw && (r.program === program || (program === 'base15' && r.program === 'base')));
+  // תשפ"ו: לכל מוסד במכתב יש תקופה משלו (בסיס/הרחבה/מכינה); תשפ"ה: תקופה אחת למכתב
+  const candidates = (fw, prog = program) => reports.filter((r) => r.framework === fw && (r.program === prog || ((prog === 'base15' || prog === 'prep') && r.program === 'base')));
   const symbolsByReport = new Map();
-  for (const r of candidates('schools')) {
+  for (const r of reports.filter((x) => x.framework === 'schools' || x.framework === 'prep')) {
     const syms = (await db.prepare('SELECT symbol FROM institutions WHERE report_id = ?').all(r.id)).map((i) => String(i.symbol));
     symbolsByReport.set(r.id, new Set(syms));
   }
   const authMatch = (r) => letter.authority && r.auth_name && (r.auth_name.includes(letter.authority) || letter.authority.includes(r.auth_name));
   for (const it of items) {
     it.reportId = null;
-    if (it.framework === 'schools' && it.symbol) {
-      const hits = candidates('schools').filter((r) => symbolsByReport.get(r.id)?.has(String(it.symbol)));
+    const prog = it.program || program;
+    if ((it.framework === 'schools' || it.framework === 'prep') && it.symbol) {
+      const hits = candidates(it.framework, prog).filter((r) => symbolsByReport.get(r.id)?.has(String(it.symbol)));
       const pick = hits.find(authMatch) || hits[0];
       if (pick) it.reportId = pick.id;
     } else if (it.framework === 'gardens') {
-      const g = candidates('gardens');
+      const g = candidates('gardens', prog);
       const pick = g.find(authMatch) || (g.length === 1 ? g[0] : null) || g[0] || null;
       if (pick) it.reportId = pick.id;
     }
@@ -73,21 +75,21 @@ router.post('/clients/:clientId/entitlement-letters', upload.single('file'), ah(
   const { program } = await assignItems(db, clientId, parsed, parsed.items);
   const letterId = (await db.prepare(
     `INSERT INTO entitlement_letters (client_id, authority_id, filename, letter_date, authority_name, beneficiary_symbol, period_from, period_to,
-       total_entitlement, appeal_deadline, submitted_at, summaries, warnings) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+       total_entitlement, appeal_deadline, submitted_at, summaries, warnings, extras) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).run(clientId, authority ? authority.id : null, originalName, parsed.letterDate, parsed.authority, parsed.beneficiarySymbol, parsed.periodFrom, parsed.periodTo,
-    parsed.totalEntitlement, parsed.appealDeadline, parsed.submittedAt, JSON.stringify(parsed.summaries), JSON.stringify(parsed.warnings))).lastInsertRowid;
+    parsed.totalEntitlement, parsed.appealDeadline, parsed.submittedAt, JSON.stringify(parsed.summaries), JSON.stringify(parsed.warnings), JSON.stringify(parsed.extras || []))).lastInsertRowid;
   await db.prepare('INSERT INTO entitlement_letter_blobs (letter_id, data) VALUES (?, ?)').run(letterId, req.file.buffer);
   for (let i = 0; i < parsed.items.length; i += 25) {
     const chunk = parsed.items.slice(i, i + 25);
-    const ph = chunk.map(() => `(${Array(18).fill('?').join(',')})`).join(',');
+    const ph = chunk.map(() => `(${Array(19).fill('?').join(',')})`).join(',');
     await db.prepare(
       `INSERT INTO entitlement_items (letter_id, report_id, framework, status_type, symbol, name, days, staffing_ok, kids_reported, kids_control, kids_eligible,
-         net_actual, net_normative, flex_addition, state_share, payment_total, payment_aides, baskets) VALUES ${ph}`
+         net_actual, net_normative, flex_addition, state_share, payment_total, payment_aides, baskets, program) VALUES ${ph}`
     ).run(...chunk.flatMap((it) => [letterId, it.reportId, it.framework, it.status, it.symbol, it.name, it.days ?? null, it.staffingOk == null ? null : (it.staffingOk ? 1 : 0),
       it.kidsReported ? (it.kidsReported.regular || 0) + (it.kidsReported.special || 0) : null,
       it.kidsControl ? (it.kidsControl.regular || 0) + (it.kidsControl.special || 0) : null,
       it.kidsEligible ? (it.kidsEligible.regular || 0) + (it.kidsEligible.special || 0) : null,
-      it.netActual ?? null, it.netNormative ?? null, it.flexAddition ?? null, it.stateShare ?? null, it.paymentTotal ?? null, it.paymentAides ?? 0, JSON.stringify(it.baskets || {})]));
+      it.netActual ?? null, it.netNormative ?? null, it.flexAddition ?? null, it.stateShare ?? null, it.paymentTotal ?? null, it.paymentAides ?? 0, JSON.stringify(it.baskets || {}), it.program || null]));
   }
   const assigned = parsed.items.filter((i) => i.reportId).length;
   res.status(201).json({ ok: true, letterId, items: parsed.items.length, assigned, program, authority: parsed.authority, totalEntitlement: parsed.totalEntitlement, warnings: parsed.warnings });
@@ -111,6 +113,12 @@ router.get('/clients/:clientId/entitlements', ah(async (req, res) => {
       if (!byReport.has(it.report_id)) byReport.set(it.report_id, []);
       byReport.get(it.report_id).push(it);
     }
+    // גנים: המכתב מרכז את כל הגנים ברשות — כשיש לנו כמה מפעילים באותה רשות (למשל מתנ"ס + בית מורשת במעלה אדומים)
+    // משווים את סכום המכתב מול סכום כל דוחות הגנים שלנו באותה רשות ותקופה
+    const allGardens = L.authority_name ? await db.prepare(`SELECT r.id, r.client_id, r.program, c.name client_name, a.name auth_name,
+        (SELECT SUM(i.payment_total) FROM institutions i WHERE i.report_id = r.id) pay
+      FROM reports r JOIN clients c ON c.id = r.client_id LEFT JOIN authorities a ON a.id = r.authority_id WHERE r.framework = 'gardens'`).all() : [];
+    const sameAuth = (name) => name && L.authority_name && (name.includes(L.authority_name) || L.authority_name.includes(name));
     const reportsOut = [];
     for (const [rid, list] of byReport) {
       const report = reports.find((r) => r.id === rid);
@@ -121,19 +129,27 @@ router.get('/clients/:clientId/entitlements', ah(async (req, res) => {
       for (const it of list) {
         // גנים במרוכז: מוסד יחיד בדוח; בתי"ס: לפי סמל
         const inst = it.framework === 'gardens' ? (insts.length === 1 ? insts[0] : null) : instBySym.get(String(it.symbol));
-        const ours = inst && inst.payment_total != null ? Number(inst.payment_total) : null;
+        let ours = inst && inst.payment_total != null ? Number(inst.payment_total) : null;
         const oursAides = inst && inst.payment_aides != null ? Number(inst.payment_aides) : 0;
+        let operators = null;
+        if (it.framework === 'gardens' && ours != null) {
+          const others = allGardens.filter((g) => g.id !== rid && g.program === report.program && sameAuth(g.auth_name) && g.pay != null);
+          if (others.length) {
+            operators = [{ client: client.name, ours: r2(ours) }, ...others.map((g) => ({ client: g.client_name, ours: r2(Number(g.pay)) }))];
+            ours = r2(ours + others.reduce((t, g) => t + Number(g.pay), 0));
+          }
+        }
         const ministry = it.payment_total != null ? Number(it.payment_total) : null;
         const diff = ours != null && ministry != null ? r2(ministry - ours) : null;
         const pct = diff != null && ours ? r2((diff / ours) * 100) : null;
         let baskets = {}; try { baskets = JSON.parse(it.baskets || '{}'); } catch { /* ריק */ }
         rows.push({
-          itemId: it.id, symbol: it.symbol, name: (inst && inst.name) || it.name || '', statusType: it.status_type,
+          itemId: it.id, symbol: it.symbol, name: (inst && inst.name) || it.name || '', statusType: it.status_type, note: it.note || null,
           ministry, ministryAides: Number(it.payment_aides) || 0, ours, oursAides, diff, pct,
           significant: diff != null && (Math.abs(diff) > SIGNIFICANT_ABS || (pct != null && Math.abs(pct) > SIGNIFICANT_PCT)),
           kids: { reported: it.kids_reported, control: it.kids_control, eligible: it.kids_eligible, ours: inst ? inst.children_count : null },
           netActual: it.net_actual, netNormative: it.net_normative, flexAddition: it.flex_addition, stateShare: it.state_share, staffingOk: it.staffing_ok,
-          baskets, inSystem: !!inst,
+          baskets, inSystem: !!inst, operators,
         });
       }
       const sum = (f) => r2(rows.reduce((s, r) => s + (f(r) || 0), 0));
@@ -148,13 +164,14 @@ router.get('/clients/:clientId/entitlements', ah(async (req, res) => {
         notInLetter,
       });
     }
-    let summaries = [], warnings = [];
+    let summaries = [], warnings = [], extras = [];
     try { summaries = JSON.parse(L.summaries || '[]'); } catch { /* ריק */ }
+    try { extras = JSON.parse(L.extras || '[]'); } catch { /* ריק */ }
     try { warnings = JSON.parse(L.warnings || '[]'); } catch { /* ריק */ }
     out.push({
       id: L.id, filename: L.filename, letterDate: L.letter_date, authority: L.authority_name, beneficiarySymbol: L.beneficiary_symbol,
       periodFrom: L.period_from, periodTo: L.period_to, totalEntitlement: L.total_entitlement, appealDeadline: L.appeal_deadline, submittedAt: L.submitted_at,
-      createdAt: L.created_at, note: L.note, summaries, warnings,
+      createdAt: L.created_at, note: L.note, summaries, warnings, extras,
       reports: reportsOut,
       unmatched: unmatched.map((it) => ({ symbol: it.symbol, name: it.name, framework: it.framework, statusType: it.status_type, ministry: it.payment_total })),
       unmatchedTotal: r2(unmatched.reduce((s, it) => s + (Number(it.payment_total) || 0), 0)),

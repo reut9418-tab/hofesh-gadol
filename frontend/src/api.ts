@@ -435,7 +435,10 @@ export const applyMove = (reportId: number, rowId: number, decision: 'move' | 'd
 
 /* ---------- שלב 3 — מכתבי זכאות של משרד החינוך ---------- */
 export type EntitlementBasket = { actual: number | null; normative: number | null; pct: number | null; recognized: number | null; unused: number | null };
+export type EntitlementExtra = { label: string; final: number | null; completion: number | null };
 export type EntitlementRow = {
+  note?: string | null;
+  operators?: { client: string; ours: number }[] | null;
   itemId: number; symbol: string | null; name: string; statusType: string | null;
   ministry: number | null; ministryAides: number; ours: number | null; oursAides: number; diff: number | null; pct: number | null; significant: boolean;
   kids: { reported: number | null; control: number | null; eligible: number | null; ours: number | null };
@@ -452,7 +455,7 @@ export type EntitlementSummary = { status: string; kids?: Record<string, number 
 export type EntitlementLetter = {
   id: number; filename: string; letterDate: string | null; authority: string | null; beneficiarySymbol: string | null;
   periodFrom: string | null; periodTo: string | null; totalEntitlement: number | null; appealDeadline: string | null; submittedAt: string | null;
-  createdAt: string; note: string | null; summaries: EntitlementSummary[]; warnings: string[];
+  createdAt: string; note: string | null; summaries: EntitlementSummary[]; warnings: string[]; extras?: EntitlementExtra[];
   reports: EntitlementReport[];
   unmatched: { symbol: string | null; name: string | null; framework: string; statusType: string | null; ministry: number | null }[];
   unmatchedTotal: number;

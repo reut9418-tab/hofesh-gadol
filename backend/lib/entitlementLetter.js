@@ -34,10 +34,13 @@ const BASKET_LABELS = [
   ['שכר סגני רכזים', 'deputy'],
   ['העשרה', 'enrichment'], ['אבטחה', 'security'], ['ארוחת בוקר', 'breakfast'],
   ['מלגות להורים', 'scholarships'],
+  ['פעילות חוץ', 'outdoor'], ['AI', 'ai'],
   ['סהכ הוצאות לפעילות', 'activity_total'], ['סה"כ הוצאות לפעילות', 'activity_total'],
   ['ניהול ותפעול', 'management'], ['תקורה', 'overhead'],
   ['השתתפות הורים', 'parents'],
 ];
+/* תקופת התוכנית → קוד הפרויקט במערכת */
+const programOfLabel = (t) => /מכינ/.test(t) ? 'prep' : /הרחבה/.test(t) ? 'extension' : /בסיס/.test(t) ? 'base15' : null;
 const basketOfLine = (line) => {
   const t = line.replace(/["']/g, '').replace(/סה\s*כ/g, 'סהכ');
   // סה"כ נטו / סה"כ לתשלום מטופלים בנפרד; "סה"כ" לבדו = סך הכול
@@ -63,18 +66,33 @@ function basketNumbers(cells) {
 async function parseEntitlementLetter(buf) {
   const lines = await pdfLines(buf);
   const text = lines.map(joinLine);
-  const out = { letterDate: null, authority: null, beneficiarySymbol: null, submittedAt: null, periodFrom: null, periodTo: null,
-    totalEntitlement: null, appealDeadline: null, kidsSchools: null, kidsGardens: null, summaries: [], items: [], warnings: [] };
+  const out = { letterDate: null, authority: null, beneficiarySymbol: null, submittedAt: null, periodFrom: null, periodTo: null, periods: {},
+    totalEntitlement: null, appealDeadline: null, kidsSchools: null, kidsGardens: null, summaries: [], extras: [], items: [], warnings: [] };
 
   // ---------- עמ' 1 ----------
-  for (const t of text) {
+  // מתשפ"ו המכתב אחד לכל הרשות: תקופת בסיס + הרחבה + מכינת קיץ, והתאריכים נשברים בין שורות — מחפשים על עמ' 1 כמחרוזת אחת
+  const firstPageEnd = Math.max(10, text.findIndex((t) => /בחינוך הרשמי|^נספח/.test(t)));
+  const page1 = text.slice(0, firstPageEnd < 0 ? 60 : firstPageEnd).join(' ').replace(/\s+/g, ' ');
+  for (const [label, key] of [['תקופת בסיס', 'base15'], ['תקופת הרחבה', 'extension'], ['מכינת קיץ', 'prep']]) {
+    const re = new RegExp(label + '[^;]*?(\\d{1,2}\\/\\d{1,2}\\/\\d{4})[^;\\d]*?(\\d{1,2}\\/\\d{1,2}\\/\\d{4})');
+    const m = re.exec(page1);
+    if (m) out.periods[key] = { from: isoDate(m[1]), to: isoDate(m[2]) };
+  }
+  if (out.periods.base15) { out.periodFrom = out.periods.base15.from; out.periodTo = out.periods.base15.to; }
+  for (let i = 0; i < text.length; i++) {
+    const t = text[i];
     if (!out.authority && /סמל מוטב/.test(t)) {
-      const m = /^(.*?)\s*סמל מוטב\s*(\d+)/.exec(t.replace(/\s+/g, ' '));
-      if (m) { out.authority = m[1].replace(/^(בגין\s+)?(עיריית|מועצה מקומית|מועצה אזורית|המועצה המקומית|המועצה האזורית)\s*/, '').trim() || null; out.beneficiarySymbol = m[2]; }
+      // "... בגין עיריית מעלה אדומים סמל מוטב" ואז הסמל בשורה הבאה (תשפ"ו) או באותה שורה (תשפ"ה)
+      const m = /^(.*?)\s*סמל מוטב\s*(\d+)?/.exec(t.replace(/\s+/g, ' '));
+      if (m) {
+        let name = m[1]; const b = name.lastIndexOf('בגין '); if (b >= 0) name = name.slice(b + 5);
+        out.authority = name.replace(/^(עיריית|מועצה מקומית|מועצה אזורית|המועצה המקומית|המועצה האזורית)\s*/, '').trim() || null;
+        out.beneficiarySymbol = m[2] || ((text[i + 1] || '').match(/^\s*(\d{6,9})\s*$/) || [])[1] || null;
+      }
     }
     if (!out.submittedAt && /העביר(?:ה)? דיווח/.test(t)) out.submittedAt = isoDate(t);
     if (!out.totalEntitlement && /סכום הזכאות התקציבית/.test(t)) { const m = /הינו סך של\s*([\d,]+)/.exec(t); if (m) out.totalEntitlement = money(m[1]); }
-    if (!out.periodFrom && /לתקופה שבין התאריכים/.test(t)) { const d = t.match(/\d{1,2}\/\d{1,2}\/\d{4}/g) || []; if (d[0]) out.periodFrom = isoDate(d[0]); if (d[1]) out.periodTo = isoDate(d[1]); }
+    if (!out.periodFrom && /לתקופה שבין התאריכים/.test(t)) { const d = t.match(/\d{1,2}\/\d{1,2}\/\d{4}/g) || []; if (d[0]) out.periodFrom = isoDate(d[0]); if (d[1]) out.periodTo = isoDate(d[1]); if (d[0] && !out.periods.base15) out.periods.base15 = { from: isoDate(d[0]), to: isoDate(d[1]) }; }
     if (!out.appealDeadline && /ערעור/.test(t) && /עד לתאריך/.test(t)) out.appealDeadline = isoDate(t);
     if (!out.kidsSchools && /בבתי הספר/.test(t) && /התלמידים שבגינם/.test(t)) { const m = /:\s*([\d,]+)/.exec(t); if (m) out.kidsSchools = money(m[1]); }
     if (!out.kidsGardens && /בגני הילדים/.test(t) && /התלמידים שבגינם/.test(t)) { const m = /:\s*([\d,]+)/.exec(t); if (m) out.kidsGardens = money(m[1]); }
@@ -83,43 +101,68 @@ async function parseEntitlementLetter(buf) {
 
   // ---------- עמ' 2: סיכום לפי מעמד ----------
   // "בחינוך הרשמי :" / "בחינוך המוכש"ר :" ואחריהם שורות "כמות תלמידים | 6 מספרים" ו"עלות | 6 סכומים"
-  let curStatus = null;
+  // תשפ"ו: לכל מעמד שורות לפי תקופה ("תקופת בסיס | כמות תלמידים | …", "( 01/07-21/07 ) עלות | …", "סהכ עלות | …"),
+  // "במכינת הקיץ", "תוספות לזכאות" (רכז רשותי) ו"סהכ זכאות ומקדמות" (4 מספרים: מקורית, מקדמה, סופית, השלמה)
+  let curStatus = null, curPeriod = null, inTotals = false, inExtras = false;
   for (let i = 0; i < lines.length; i++) {
     const t = text[i];
-    if (/^בחינוך הרשמי/.test(t)) curStatus = 'רשמי';
-    else if (/^בחינוך המוכש/.test(t)) curStatus = 'מוכשר';
-    else if (/^~/.test(t) || /נספח/.test(t)) curStatus = null; // התחילו הנספחים
+    const tc = t.replace(/["']/g, '').replace(/סה\s*כ/g, 'סהכ');
+    if (/^בחינוך הרשמי/.test(t)) { curStatus = 'רשמי'; inTotals = inExtras = false; }
+    else if (/^בחינוך המוכש/.test(t)) { curStatus = 'מוכשר'; inTotals = inExtras = false; }
+    else if (/^במכינת הקיץ/.test(t)) { curStatus = 'מכינה'; inTotals = inExtras = false; }
+    else if (/^תוספות לזכאות/.test(t)) { inExtras = true; inTotals = false; }
+    else if (/^סהכ זכאות ומקדמות/.test(tc)) { inTotals = true; inExtras = false; curStatus = null; }
+    else if (/^~/.test(t) || /^נספח/.test(t)) { curStatus = null; inTotals = inExtras = false; } // התחילו הנספחים
+    if (inExtras && /רכז רשותי|סייעות רפואיות/.test(t)) {
+      const nums = lines[i].map(money).filter((v) => v !== null);
+      const label = (lines[i] || []).map(norm).filter((c) => money(c) === null && c !== '₪').join(' ').replace(/\s*-\s*$/, '').replace(/\s+-\s+/g, ' — ').trim();
+      if (nums.length) out.extras.push({ label, final: nums[0], completion: nums[1] ?? null });
+      continue;
+    }
+    if (inTotals && /^סהכ/.test(tc)) {
+      const nums = lines[i].map(money).filter((v) => v !== null);
+      if (nums.length >= 3) { out.summaries.push({ status: 'סה"כ', amounts: { original: nums[0], advance: nums[1], byControl: null, byReport: null, final: nums[2], completion: nums[3] ?? null } }); inTotals = false; }
+      continue;
+    }
     if (!curStatus) continue;
     const nums = lines[i].map(money).filter((v) => v !== null);
-    if (/^כמות תלמידים/.test(t) && nums.length >= 5) {
-      const s = { status: curStatus, kids: { original: nums[0], advance: nums[1], byControl: nums[2], byReport: nums[3], final: nums[4], completion: nums[5] ?? null } };
-      out.summaries.push(s);
-    } else if (/^עלות/.test(t) && nums.length >= 5) {
-      const s = out.summaries.find((x) => x.status === curStatus && !x.amounts);
+    const periodHere = /תקופת בסיס/.test(t) ? 'בסיס' : /תקופת הרחבה/.test(t) ? 'הרחבה' : /^סהכ עלות/.test(tc) ? 'סה"כ' : null;
+    if (periodHere) curPeriod = periodHere;
+    const label = curPeriod && curStatus !== 'מכינה' ? `${curStatus} · ${curPeriod}` : curStatus;
+    if (/כמות תלמידים/.test(t) && nums.length >= 5) {
+      out.summaries.push({ status: label, kids: { original: nums[0], advance: nums[1], byControl: nums[2], byReport: nums[3], final: nums[4], completion: nums[5] ?? null } });
+    } else if (/עלות/.test(t) && nums.length >= 5) {
+      const s = out.summaries.find((x) => x.status === label && !x.amounts);
       const amounts = { original: nums[0], advance: nums[1], byControl: nums[2], byReport: nums[3], final: nums[4], completion: nums[5] ?? null };
-      if (s) s.amounts = amounts; else out.summaries.push({ status: curStatus, amounts });
+      if (s) s.amounts = amounts; else out.summaries.push({ status: label, amounts });
     }
   }
 
   // ---------- נספחים: בלוקים לפי מוסד / גנים במרוכז ----------
-  let status = null, framework = null, cur = null, inMain = false;
+  let status = null, framework = null, program = null, cur = null, inMain = false;
   const push = () => { if (cur && (cur.symbol || cur.framework === 'gardens')) out.items.push(cur); cur = null; inMain = false; };
   for (let i = 0; i < lines.length; i++) {
-    const cells = lines[i];
+    const cells = lines[i] || [];
     const t = text[i];
-    // כותרת נספח: "~ נספח - פירוט זכאות בי"ס רשמי ~" / "פירוט זכאות גנים מוכשר"
-    if (/נספח/.test(t) && /פירוט זכאות/.test(t)) {
-      push();
-      framework = /גנים/.test(t) ? 'gardens' : 'schools';
-      status = /מוכש/.test(t) ? 'מוכשר' : /רשמי/.test(t) ? 'רשמי' : null;
-      if (framework === 'gardens') cur = { framework, status, symbol: null, name: 'כל הגנים', baskets: {} };
+    // כותרת נספח: תשפ"ה "~ נספח - פירוט זכאות בי"ס רשמי ~"; תשפ"ו "נספח א 1 - בי''ס רשמי" / "גנים רשמי ומוכש"ר" / "מכינות קיץ"
+    if (/^~?\s*נספח/.test(t) && (/פירוט זכאות|בי|גנים|מכינ/.test(t))) {
+      // אותו נספח נמשך בעמוד הבא עם אותה כותרת — לא פותחים בלוק גנים חדש
+      const fw = /גנים/.test(t) ? 'gardens' : /מכינ/.test(t) ? 'prep' : 'schools';
+      const sameGardens = fw === 'gardens' && cur && cur.framework === 'gardens' && cur.paymentTotal == null;
+      if (!sameGardens) {
+        push();
+        framework = fw;
+        status = /מוכש/.test(t) && /רשמי/.test(t) ? 'רשמי ומוכש"ר' : /מוכש/.test(t) ? 'מוכשר' : /רשמי/.test(t) ? 'רשמי' : null;
+        if (framework === 'gardens') cur = { framework, status, program, symbol: null, name: 'כל הגנים', baskets: {} };
+      }
       continue;
     }
-    if (/^מעמד/.test(t)) status = /מוכש/.test(t) ? 'מוכשר' : /רשמי/.test(t) ? 'רשמי' : status;
-    if (framework === 'schools' && /^סמל המוסד/.test(t)) {
+    if (/^מעמד/.test(t)) status = /מוכש/.test(t) && /רשמי/.test(t) ? 'רשמי ומוכש"ר' : /מוכש/.test(t) ? 'מוכשר' : /רשמי/.test(t) ? 'רשמי' : status;
+    if (/^תקופת התוכנית/.test(t)) { program = programOfLabel(t) || program; if (cur && cur.framework === 'gardens') cur.program = program; if (cur && cur.framework === 'gardens') cur.status = status || cur.status; continue; }
+    if (framework !== 'gardens' && /^סמל המוסד/.test(t)) {
       push();
       const sym = cells.map(norm).find(isSymbol);
-      cur = { framework, status, symbol: sym || null, name: null, baskets: {} };
+      cur = { framework, status, program, symbol: sym || null, name: null, baskets: {} };
       continue;
     }
     if (!cur) continue;
@@ -139,16 +182,22 @@ async function parseEntitlementLetter(buf) {
     // גנים: מספר מוסדות / סה"כ תלמידים
     if (cur.framework === 'gardens') {
       if (/מספר מוסדות שפעלו/.test(t)) { const n = cells.map(money).find((v) => v !== null && v > 0); if (n) cur.gardensCount = n; }
-      if (/^סה"?כ תלמידים/.test(t.replace(/\s/g, ' '))) { const n = cells.map(money).find((v) => v !== null && v > 0); if (n) cur.kidsEligible = { regular: n, special: 0 }; }
+      if (/^סה"?כ תלמידים/.test(t.replace(/\s/g, ' '))) { const n = cells.map(money).find((v) => v !== null && v > 0) ?? (lines[i + 1] || []).map(money).find((v) => v !== null && v > 0); if (n) cur.kidsEligible = { regular: n, special: 0 }; }
     }
-    // שם בית הספר — שורה שמתחילה ב"בית הספר" (לעיתים נשבר לשורות)
-    if (cur.framework === 'schools' && /^בית הספר\s+\S/.test(t) && !cur.name) cur.name = t.replace(/^בית הספר\s*/, '').replace(/\s*\|.*$/, '').trim();
+    // שם בית הספר — שורה שמתחילה ב"בית הספר" (לעיתים נשבר לשורות; בתשפ"ו השם מופיע בצד הטבלה ונשבר — השם האמין הוא מהמערכת לפי סמל)
+    if (cur.framework !== 'gardens' && /^בית הספר\s+\S/.test(t) && !cur.name) cur.name = norm(cells[0]).replace(/^בית הספר\s*/, '').replace(/\s*[-₪].*$/, '').trim() || null;
     // שורות הסלים
     const tClean = t.replace(/["']/g, '');
     if (/סהכ נטו/.test(tClean)) { const nums = cells.map(money).filter((v) => v !== null); if (nums.length) { cur.netActual = nums[0]; cur.netNormative = nums[1] ?? null; } continue; }
     if (/תוספת גמישות/.test(t) && !/לתשלום/.test(t)) { const n = cells.map(money).find((v) => v !== null); if (n !== undefined) cur.flexAddition = n; continue; }
     if (/שיעור השתתפות המדינה|שיעור השתתפות מדינה/.test(t)) { const p = cells.map(norm).find(isPct); if (p) cur.stateShare = Number(p.replace('%', '')); continue; }
-    if (/לתשלום בתוספת גמישות/.test(t)) { const nums = cells.map(money).filter((v) => v !== null && v !== 25); cur.paymentTotal = nums.length ? nums[nums.length - 1] : null; continue; }
+    if (/לתשלום בתוספת גמישות/.test(t)) {
+      const nums = cells.map(money).filter((v) => v !== null && v !== 25);
+      if (nums.length) cur.paymentTotal = nums[nums.length - 1];
+      else if (/לא קיימת זכאות|נמוך מהמינימום/.test(t)) { cur.paymentTotal = 0; cur.note = t.replace(/^.*במעבר בין הסלים\s*/, '').trim(); }
+      else cur.paymentTotal = null;
+      continue;
+    }
     if (/תוספת סייעות/.test(t)) { const n = cells.map(money).find((v) => v !== null); cur.paymentAides = n ?? 0; if (cur.framework === 'gardens') push(); continue; }
     if (!inMain) continue;
     // שורה שהמשכה נשבר לשורה הבאה (ללא תווית, רק מספרים) — ממוזגת
