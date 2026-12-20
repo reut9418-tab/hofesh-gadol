@@ -133,7 +133,7 @@ router.get('/clients/:clientId/entitlements', ah(async (req, res) => {
         const oursAides = inst && inst.payment_aides != null ? Number(inst.payment_aides) : 0;
         let operators = null;
         if (it.framework === 'gardens' && ours != null) {
-          const others = allGardens.filter((g) => g.id !== rid && g.program === report.program && sameAuth(g.auth_name) && g.pay != null);
+          const others = allGardens.filter((g) => g.id !== rid && g.program === report.program && (sameAuth(g.auth_name) || sameAuth(g.client_name)) && g.pay != null);
           if (others.length) {
             operators = [{ client: client.name, ours: r2(ours) }, ...others.map((g) => ({ client: g.client_name, ours: r2(Number(g.pay)) }))];
             ours = r2(ours + others.reduce((t, g) => t + Number(g.pay), 0));
