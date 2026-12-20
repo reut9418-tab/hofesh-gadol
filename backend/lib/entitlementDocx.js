@@ -70,7 +70,7 @@ function table(rows, widths) {
       const w = widths.slice(i, i + span).reduce((a, b) => a + b, 0); i += span;
       const shade = c.shade || (r.header ? 'E3F1F2' : r.total ? 'F3F6F7' : null);
       const tcPr = `<w:tcPr><w:tcW w:w="${w}" w:type="dxa"/>${span > 1 ? `<w:gridSpan w:val="${span}"/>` : ''}${shade ? `<w:shd w:val="clear" w:color="auto" w:fill="${shade}"/>` : ''}<w:vAlign w:val="center"/></w:tcPr>`;
-      const runs = c.runs || [{ text: c.text ?? '', bold: c.bold || r.header || r.total, color: c.color, size: c.size || (r.header ? 17 : 18) }];
+      const runs = c.runs || [{ text: c.text ?? '', bold: c.bold || r.header || r.total, color: c.color, size: c.size || (r.header ? 15 : 16) }];
       return `<w:tc>${tcPr}${para(runs, { align: c.align || 'right', after: 0 })}</w:tc>`;
     });
     return `<w:tr>${r.header ? '<w:trPr><w:tblHeader/><w:cantSplit/></w:trPr>' : '<w:trPr><w:cantSplit/></w:trPr>'}${tcs.join('')}</w:tr>`;
@@ -95,8 +95,8 @@ function buildBody(client, L, uncovered) {
   parts.push(para('שלום רב,'));
   parts.push(para(`${L.letterDate ? `בתאריך ${heDate(L.letterDate)} ` : ''}התקבל מכתב הזכאות של משרד החינוך${L.authority ? ` לרשות ${L.authority}` : ''}${L.submittedAt ? `, בעקבות דוחות הביצוע שהוגשו בתאריך ${heDate(L.submittedAt)}` : ''}. להלן הסכומים שאושרו למוסדות שבהפעלתכם מול התקצוב שצפינו, והסכום לתשלום למפעיל:`));
 
-  const H = ['מעמד', 'שם מסגרת', 'סמל מוסד', 'תקצוב שצפוי להתקבל', 'התקבל לפי מכתב זכאות', 'אבטחה', 'סייעות רשות', 'סייעות רפואיות', 'תקורה', 'הפרש בין צפי למכתב', 'תשלום למפעיל', 'הסבר לפער'];
-  const W = [520, 1250, 620, 800, 800, 520, 580, 580, 580, 820, 820, 1700]; // 9,590 twips — נכנס לעמוד לאורך
+  const H = ['מעמד', 'שם מסגרת', 'סמל', 'תקצוב שצפוי להתקבל', 'התקבל לפי מכתב זכאות', 'אבטחה', 'סייעות רשות', 'סייעות רפואיות', 'תקורה', 'הפרש בין צפי למכתב', 'תשלום למפעיל', 'הסבר לפער'];
+  const W = [600, 1150, 720, 900, 900, 640, 820, 640, 820, 880, 900, 1130]; // 10,100 twips — רוחב העמוד לאורך בשוליים של 900
   // בטבלה — הסבר קצר (בלי פירוט הסלים); הפירוט המלא ברשימת ההערות
   const shortWhy = (w) => String(w || '').replace(/הוצאות מעל התקציב הנורמטיבי שלא הוכרו \(₪([\d,]+)\):[^;]*/g, 'הוצאות מעל הנורמטיבי שלא הוכרו ₪$1').replace(/בקרת שטח: לתקצוב (\d+) ילדים מתוך (\d+) שדווחו(?: \([^)]*\))?/g, 'בקרת שטח: $1 מתוך $2 ילדים');
   const grand = { ours: 0, ministry: 0, security: 0, authAides: 0, medAides: 0, overhead: 0, diff: 0, pay: 0 };
@@ -118,14 +118,14 @@ function buildBody(client, L, uncovered) {
       const color = diff == null || Math.abs(diff) < 1 ? undefined : diff > 0 ? 'B42318' : '1F7A4D';
       rows.push({ cells: [
         { text: r.statusType || '' },
-        { runs: [{ text: r.name || '—', size: 18 }, ] },
+        { runs: [{ text: r.name || '—', size: 16 }, ] },
         { text: r.symbol || '' },
         { text: nis(own), align: 'left' }, { text: nis(ministryOwn), align: 'left' },
         { text: n0(r.security) ? nis(r.security) : '', align: 'left' }, { text: n0(r.authorityAides) ? nis(r.authorityAides) : '', align: 'left' },
         { text: n0(r.ministryAides) ? nis(r.ministryAides) : '', align: 'left' }, { text: n0(r.overhead) ? nis(r.overhead) : '', align: 'left' },
         { text: diff == null ? '—' : Math.abs(diff) < 1 ? '-' : nis(diff), align: 'left', color, bold: !!r.significant },
         { text: pay == null ? '—' : nis(pay), align: 'left', bold: true },
-        { runs: [{ text: diff != null && diff > 1 ? shortWhy(r.why) : '', size: 15, color: '475467' }] },
+        { runs: [{ text: diff != null && diff > 1 ? shortWhy(r.why) : '', size: 14, color: '475467' }] },
       ] });
       if (r.significant && diff > 0) findings.push({ rep, r: { ...r, ours: own, ministry: ministryOwn }, diff });
     }
@@ -203,7 +203,7 @@ async function buildClientLetterDocx(client, letter, uncovered) {
   const document = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing">
 <w:body>${body}
-<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134" w:header="708" w:footer="708" w:gutter="0"/><w:bidi/><w:rtlGutter/></w:sectPr>
+<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:right="900" w:bottom="1134" w:left="900" w:header="708" w:footer="708" w:gutter="0"/><w:bidi/><w:rtlGutter/></w:sectPr>
 </w:body></w:document>`;
   const zip = new JSZip();
   zip.file('[Content_Types].xml', CONTENT_TYPES);
