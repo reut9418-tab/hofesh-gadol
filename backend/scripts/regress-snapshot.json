@@ -1,11 +1,11 @@
 {
-  "savedAt": "2026-12-15T11:56:43.468Z",
+  "savedAt": "2026-12-20T07:31:00.776Z",
   "db": {
     "unrouted_rows": 1584,
     "totals_like_rows": 0,
     "dup_rows": 26,
     "reports_with_rows": 198,
-    "clients": 51,
+    "clients": 53,
     "rls_tables_off": 0,
     "tables": 18
   },
@@ -42,7 +42,7 @@
       "export_short_ids": 0,
       "export_aides": 0,
       "salary_match_status": 200,
-      "ms": 18935
+      "ms": 25566
     },
     "70": {
       "label": "קריית מוצקין גנים 15 יום",
@@ -75,7 +75,7 @@
       "export_short_ids": 0,
       "export_aides": 0,
       "salary_match_status": 200,
-      "ms": 13871
+      "ms": 18974
     },
     "87": {
       "label": "נבון חבל יבנה גנים הרחבה",
@@ -110,7 +110,7 @@
       "export_short_ids": 0,
       "export_aides": 0,
       "salary_match_status": 200,
-      "ms": 23014
+      "ms": 19249
     },
     "88": {
       "label": "נבון יואב גנים 15 יום",
@@ -144,7 +144,7 @@
       "export_short_ids": 0,
       "export_aides": 0,
       "salary_match_status": 200,
-      "ms": 10490
+      "ms": 17237
     },
     "92": {
       "label": "עכו בתי ספר 15 יום",
@@ -178,7 +178,7 @@
       "export_short_ids": 0,
       "export_aides": 0,
       "salary_match_status": 200,
-      "ms": 18871
+      "ms": 25362
     },
     "105": {
       "label": "מעלה אדומים בתי ספר 15 יום",
@@ -212,7 +212,7 @@
       "export_short_ids": 0,
       "export_aides": 0,
       "salary_match_status": 200,
-      "ms": 20534
+      "ms": 25182
     },
     "114": {
       "label": "לביא גנים 15 יום",
@@ -246,7 +246,7 @@
       "export_short_ids": 0,
       "export_aides": 0,
       "salary_match_status": 200,
-      "ms": 14857
+      "ms": 30480
     },
     "115": {
       "label": "לביא גנים הרחבה",
@@ -280,7 +280,7 @@
       "export_short_ids": 0,
       "export_aides": 0,
       "salary_match_status": 200,
-      "ms": 20145
+      "ms": 15819
     },
     "116": {
       "label": "לביא בתי ספר 15 יום",
@@ -305,7 +305,7 @@
       "stage1_has_total": true,
       "ledger_status": 200,
       "ledger_cards": 16,
-      "ledger_checks": "enrich_fill:ok exec_vs_cost:warn income_vs_ledger:ok ledger_vs_cost:אביב:err ledger_vs_cost:לביא:err school_salary_match:err split_unassigned:2707:warn split_unassigned:2709:warn",
+      "ledger_checks": "enrich_fill:ok exec_vs_cost:ok income_vs_ledger:ok ledger_vs_cost:אביב:err ledger_vs_cost:לביא:err school_salary_match:err split_unassigned:2707:warn split_unassigned:2709:warn",
       "export_status": 200,
       "export_kb": 5093,
       "export_rows": 2261,
@@ -314,7 +314,7 @@
       "export_short_ids": 0,
       "export_aides": 0,
       "salary_match_status": 200,
-      "ms": 228711
+      "ms": 216967
     },
     "117": {
       "label": "לביא בתי ספר הרחבה",
@@ -348,7 +348,7 @@
       "export_short_ids": 0,
       "export_aides": 0,
       "salary_match_status": 200,
-      "ms": 159111
+      "ms": 160145
     },
     "127": {
       "label": "קדימה גנים 15 יום",
@@ -385,7 +385,7 @@
       "export_short_ids": 0,
       "export_aides": 59,
       "salary_match_status": 200,
-      "ms": 12247
+      "ms": 23090
     },
     "136": {
       "label": "אלקנה גנים 15 יום",
@@ -420,7 +420,7 @@
       "export_short_ids": 0,
       "export_aides": 0,
       "salary_match_status": 200,
-      "ms": 11712
+      "ms": 19697
     },
     "137": {
       "label": "אלקנה גנים הרחבה",
@@ -456,7 +456,7 @@
       "export_short_ids": 0,
       "export_aides": 0,
       "salary_match_status": 200,
-      "ms": 18198
+      "ms": 18979
     }
   }
 }
