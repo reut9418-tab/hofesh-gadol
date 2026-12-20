@@ -479,6 +479,10 @@ export type MitarComparison = {
   mitar: { id: number; beneficiary: string; name: string; edition: string | null; fetchedAt: string; topics: MitarTopic[]; total: { due: number; paid: number; diff: number }; otherCount: number } | null;
   diffDue?: number; diffPaid?: number;
 };
+export const entitlementClientLetterHtmlUrl = (clientId: number, id: number) => `${API_BASE}/clients/${clientId}/entitlement-letters/${id}/client-letter.html`;
+export type MailInfo = { configured: boolean; from: string | null; clientEmail: string; log: { id: number; sent_to: string; cc: string; subject: string; sent_at: string }[] };
+export const getLetterMailInfo = (clientId: number, id: number): Promise<MailInfo> => api.get(`/clients/${clientId}/entitlement-letters/${id}/mail`).then((r) => r.data);
+export const sendLetterMail = async (clientId: number, id: number, body: { to: string; cc?: string; subject?: string; message?: string }) => { await wakeServer(); return api.post(`/clients/${clientId}/entitlement-letters/${id}/mail`, body).then((r) => r.data); };
 export const getMitar = (letterId: number): Promise<MitarComparison> => api.get(`/entitlement-letters/${letterId}/mitar`).then((r) => r.data);
 export const fetchMitarNow = async (letterId: number, beneficiary?: string): Promise<MitarComparison> => { await wakeServer(); return api.post(`/entitlement-letters/${letterId}/mitar`, { beneficiary }).then((r) => r.data); };
 

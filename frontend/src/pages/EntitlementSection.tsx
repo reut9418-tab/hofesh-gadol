@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useRef, useState } from 'react';
 import { T } from '../theme';
 import { btn, card } from '../ui';
-import { getEntitlements, uploadEntitlementLetter, deleteEntitlementLetter, entitlementLetterPdfUrl, entitlementClientLetterUrl, getMitar, fetchMitarNow, EntitlementsData, EntitlementLetter, EntitlementReport, EntitlementRow, MitarComparison } from '../api';
+import { getEntitlements, uploadEntitlementLetter, deleteEntitlementLetter, entitlementLetterPdfUrl, entitlementClientLetterUrl, getMitar, fetchMitarNow, entitlementClientLetterHtmlUrl, getLetterMailInfo, sendLetterMail, MailInfo, EntitlementsData, EntitlementLetter, EntitlementReport, EntitlementRow, MitarComparison } from '../api';
 
 /* שלב 3 — מכתבי זכאות של משרד החינוך (רעות 14.12.2026):
    מעלים את מכתב הזכאות (PDF) ברמת הלקוח; המערכת מפרקת אותו למוסדות, משייכת
@@ -18,7 +18,7 @@ const BASKET_ORDER = ['instruction', 'coordinator', 'deputy', 'enrichment', 'sec
 
 function DiffCell({ diff, pct, significant }: { diff: number | null; pct: number | null; significant: boolean }) {
   if (diff == null) return <span style={{ color: T.inkSoft }}>—</span>;
-  const color = Math.abs(diff) < 1 ? T.green : significant ? T.red : T.amber;
+  const color = diff > -1 ? T.green : significant ? T.red : T.amber; // עודף (המשרד הכיר ביותר) אינו בעיה — רעות 20.12.2026
   return <span style={{ color, fontWeight: significant ? 700 : 500 }}>{diff > 0 ? '+' : ''}{fmt(diff)}{pct != null ? ` (${pct > 0 ? '+' : ''}${fmt(pct, 1)}%)` : ''}</span>;
 }
 
@@ -182,7 +182,7 @@ function MitarPanel({ L }: { L: EntitlementLetter }) {
             <div key={i} style={{ background: '#fff', borderRadius: 8, padding: '6px 10px', border: `1px solid ${T.line}` }}>
               <div style={{ fontSize: 11, color: T.inkSoft }}>{x.l}</div>
               <div style={{ fontSize: 14, fontWeight: 700 }}>₪{fmt(x.v)}</div>
-              {x.d != null && <div style={{ fontSize: 11, color: x.ok ? T.green : Math.abs(x.d) <= Math.max(500, exp * 0.01) ? T.green : T.red }}>{x.ok ? '✓ הגיע במלואו' : `${x.d > 0 ? '+' : ''}₪${fmt(x.d)} מול המכתב`}</div>}
+              {x.d != null && <div style={{ fontSize: 11, color: x.ok || x.d >= -Math.max(500, exp * 0.01) ? T.green : T.red }}>{x.ok ? '✓ הגיע במלואו' : x.d > Math.max(500, exp * 0.01) ? `✓ ₪${fmt(x.d)} יותר מהמכתב` : `${x.d > 0 ? '+' : ''}₪${fmt(x.d)} מול המכתב`}</div>}
             </div>
           ))}
         </div>
@@ -210,6 +210,49 @@ function MitarPanel({ L }: { L: EntitlementLetter }) {
   );
 }
 
+/* שליחת המכתב ללקוח במייל מהתוכנה (רעות 20.12.2026) — הודעה + Word מצורף; נרשם ביומן */
+function MailPanel({ L, clientId, onClose }: { L: EntitlementLetter; clientId: number; onClose: () => void }) {
+  const [info, setInfo] = useState<MailInfo | null>(null);
+  const [to, setTo] = useState('');
+  const [cc, setCc] = useState('');
+  const [subject, setSubject] = useState(`תוכנית החופש הגדול — מכתב הזכאות של משרד החינוך${L.authority ? ' — ' + L.authority : ''}`);
+  const [message, setMessage] = useState('שלום רב,\n\nמצורף מכתב עם תוצאות ההשוואה בין דוח הביצוע שהגשנו לבין מכתב הזכאות של משרד החינוך.\n\nבברכה,\nגוטליב את ביטון, רו"ח');
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+  const load = () => getLetterMailInfo(clientId, L.id).then((i) => { setInfo(i); if (!to && i.clientEmail) setTo(i.clientEmail); }).catch(() => setInfo(null));
+  useEffect(() => { load(); }, [L.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const send = async () => {
+    if (!to.trim()) { setMsg('חסרה כתובת מייל של הלקוח'); return; }
+    if (!window.confirm(`לשלוח את המכתב ללקוח אל ${to}?`)) return;
+    setBusy(true); setMsg(null);
+    try { const r = await sendLetterMail(clientId, L.id, { to, cc, subject, message }); setMsg(`✓ נשלח אל ${r.sentTo.join(', ')}`); load(); }
+    catch (e: any) { setMsg(e?.response?.data?.error || e?.message || 'השליחה נכשלה'); }
+    finally { setBusy(false); }
+  };
+  const inp = { fontSize: 12.5, padding: '4px 8px', border: `1px solid ${T.line}`, borderRadius: 6, width: '100%', boxSizing: 'border-box' as const, fontFamily: 'inherit' };
+  return (
+    <div style={{ background: T.paper, borderRadius: 8, padding: '10px 12px', display: 'grid', gap: 6, maxWidth: 720 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 12.5 }}>
+        <span style={{ fontWeight: 700 }}>✉ שליחת המכתב ללקוח במייל</span>
+        {info && !info.configured && <span style={{ color: T.amber }}>עוד לא הוגדרה תיבת דואר לשליחה בשרת — נדרש להגדיר SMTP ב-Render</span>}
+        {info?.configured && <span style={{ color: T.inkSoft, fontSize: 11.5 }}>נשלח מ-{info.from}</span>}
+        <button onClick={onClose} style={{ border: 'none', background: 'transparent', color: T.inkSoft, cursor: 'pointer', marginInlineStart: 'auto' }}>✕</button>
+      </div>
+      <label style={{ fontSize: 11.5, color: T.inkSoft }}>אל (אפשר כמה כתובות, מופרדות בפסיק)<input value={to} onChange={(e) => setTo(e.target.value)} placeholder="כתובת המייל של הלקוח" style={inp} dir="ltr" /></label>
+      <label style={{ fontSize: 11.5, color: T.inkSoft }}>עותק<input value={cc} onChange={(e) => setCc(e.target.value)} style={inp} dir="ltr" /></label>
+      <label style={{ fontSize: 11.5, color: T.inkSoft }}>נושא<input value={subject} onChange={(e) => setSubject(e.target.value)} style={inp} /></label>
+      <label style={{ fontSize: 11.5, color: T.inkSoft }}>הודעה<textarea value={message} onChange={(e) => setMessage(e.target.value)} rows={5} style={inp} /></label>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 12 }}>
+        <button disabled={busy || !to.trim()} onClick={send} style={{ ...btn('primary'), fontSize: 12, padding: '4px 12px' }}>{busy ? 'שולח…' : 'שליחה (עם המכתב ב-Word מצורף)'}</button>
+        {msg && <span style={{ color: msg.startsWith('✓') ? T.green : T.red }}>{msg}</span>}
+      </div>
+      {info && info.log.length > 0 && (
+        <div style={{ fontSize: 11.5, color: T.inkSoft }}>נשלח בעבר: {info.log.map((l) => `${dateHe(l.sent_at)} אל ${l.sent_to}`).join(' · ')}</div>
+      )}
+    </div>
+  );
+}
+
 function LetterCard({ L, clientId, onDeleted }: { L: EntitlementLetter; clientId: number; onDeleted: () => void }) {
   const [busy, setBusy] = useState(false);
   // תשפ"ו: יש שורת 'סה"כ' במכתב (כולל מכינות ותוספות); תשפ"ה: מסכמים את המעמדים
@@ -219,6 +262,7 @@ function LetterCard({ L, clientId, onDeleted }: { L: EntitlementLetter; clientId
   const completion = tot?.completion ?? perStatus.reduce((s, x) => s + (x.amounts?.completion || 0), 0);
   const final = tot?.final ?? perStatus.reduce((s, x) => s + (x.amounts?.final || 0), 0);
   const appealSoon = L.appealDeadline && (new Date(L.appealDeadline).getTime() - Date.now()) < 14 * 86400000;
+  const [mail, setMail] = useState(false);
   return (
     <div style={{ display: 'grid', gap: 10 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', background: T.tealSoft, borderRadius: 8, padding: '10px 14px' }}>
@@ -229,7 +273,9 @@ function LetterCard({ L, clientId, onDeleted }: { L: EntitlementLetter; clientId
           <span style={{ fontSize: 12, color: appealSoon ? T.red : T.inkSoft, fontWeight: appealSoon ? 700 : 400 }}>ערעור עד {dateHe(L.appealDeadline)}</span>
         )}
         <a href={entitlementClientLetterUrl(clientId, L.id)} title="מכתב ללקוח עם תוצאות ההשוואה — קובץ Word לעריכה" style={{ ...btn('primary'), fontSize: 12, padding: '4px 10px', marginInlineStart: 'auto', textDecoration: 'none' }}>📝 מכתב ללקוח (Word)</a>
-        <a href={entitlementLetterPdfUrl(L.id)} target="_blank" rel="noreferrer" style={{ fontSize: 12, color: T.teal }}>פתיחת ה-PDF</a>
+        <a href={entitlementClientLetterHtmlUrl(clientId, L.id)} target="_blank" rel="noreferrer" title="המכתב ללקוח נפתח בחלון חדש עם חלון הדפסה — בוחרים 'שמירה כ-PDF'" style={{ ...btn('ghost'), fontSize: 12, padding: '4px 10px', textDecoration: 'none' }}>📄 מכתב ללקוח (PDF)</a>
+        <button onClick={() => setMail(!mail)} title="שליחת המכתב ללקוח במייל מהתוכנה, עם קובץ ה-Word מצורף" style={{ ...btn('ghost'), fontSize: 12, padding: '4px 10px' }}>✉ שליחה ללקוח במייל</button>
+        <a href={entitlementLetterPdfUrl(L.id)} target="_blank" rel="noreferrer" style={{ fontSize: 12, color: T.teal }}>מכתב המשרד (PDF)</a>
         <button disabled={busy} title="מחיקת המכתב מהמערכת" onClick={async () => {
           if (!window.confirm(`למחוק את מכתב הזכאות "${L.filename}"?`)) return;
           setBusy(true);
@@ -268,6 +314,7 @@ function LetterCard({ L, clientId, onDeleted }: { L: EntitlementLetter; clientId
       {(L.extras || []).some((e) => (e.final || 0) + (e.completion || 0) !== 0) && (
         <div style={{ fontSize: 11.5, color: T.inkSoft }}>תוספות לזכאות: {(L.extras || []).filter((e) => (e.final || 0) + (e.completion || 0) !== 0).map((e) => `${e.label}: ₪${fmt(e.completion ?? e.final)}`).join(' · ')}</div>
       )}
+      {mail && <MailPanel L={L} clientId={clientId} onClose={() => setMail(false)} />}
       <MitarPanel L={L} />
       {L.warnings.length > 0 && <div style={{ fontSize: 11.5, color: T.amber }}>⚠ {L.warnings.join(' · ')}</div>}
       {L.reports.length === 0 && <div style={{ fontSize: 12.5, color: T.amber }}>לא נמצאו דוחות של הלקוח שמתאימים למוסדות במכתב (לפי מסגרת, תקופה וסמל).</div>}

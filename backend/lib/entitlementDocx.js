@@ -80,15 +80,9 @@ function table(rows, widths) {
 
 const pctText = (pct) => (pct == null ? '' : `${pct > 0 ? '+' : ''}${Math.round(pct * 10) / 10}%`);
 
-/* ---------- גוף המכתב ----------
-   במבנה שרעות הכינה בשנה שעברה (אפרת תשפ"ה): טבלה לכל פרויקט — צפוי, לפי מכתב, אבטחה, סייעות רשות,
-   סייעות רפואיות, תקורה, הפרש, תשלום למפעיל — בלי הפירוט המלא של המכתב. */
-function buildBody(client, L, uncovered) {
-  const today = new Date().toLocaleDateString('he-IL', { day: 'numeric', month: 'long', year: 'numeric' });
-  const who = L.authority && client.name && !client.name.includes(L.authority) ? `${client.name} — ${L.authority}` : client.name;
-  const n0 = (v) => Number(v) || 0;
+/* נייר מכתבים ב-Word: שורה אחת — לוגו מימין, שם המשרד ותאריך משמאל (טבלה בלי גבולות), ומתחת קו כתום */
+function docxLetterhead(today) {
   const parts = [];
-  // נייר מכתבים: שורה אחת — לוגו מימין, שם המשרד ותאריך משמאל (טבלה בלי גבולות), ומתחת קו כתום
   const hasLogo = fs.existsSync(LOGO_PATH);
   const noBorders = '<w:tblBorders>' + ['top', 'left', 'bottom', 'right', 'insideH', 'insideV'].map((c) => `<w:${c} w:val="nil"/>`).join('') + '</w:tblBorders>';
   const cell = (w, inner) => `<w:tc><w:tcPr><w:tcW w:w="${w}" w:type="dxa"/><w:vAlign w:val="center"/></w:tcPr>${inner}</w:tc>`;
@@ -103,10 +97,23 @@ function buildBody(client, L, uncovered) {
   ], { align: 'left', after: 0 }));
   parts.push(`<w:tbl><w:tblPr><w:bidiVisual/><w:tblW w:w="${PAGE_W}" w:type="dxa"/><w:jc w:val="right"/>${noBorders}<w:tblLayout w:type="fixed"/><w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="0" w:type="dxa"/><w:bottom w:w="0" w:type="dxa"/><w:right w:w="0" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid><w:gridCol w:w="2600"/><w:gridCol w:w="${PAGE_W - 2600}"/></w:tblGrid><w:tr><w:trPr><w:cantSplit/></w:trPr>${rightCell}${leftCell}</w:tr></w:tbl>`);
   parts.push(para([{ text: '', size: 8 }], { border: true, after: 240 }));
-  parts.push(para([{ text: 'לכבוד: ', bold: true }, { text: who || '' }], { after: 60 }));
-  parts.push(para([{ text: 'הנדון: ', bold: true }, { text: `תוכנית החופש הגדול — מכתב הזכאות של משרד החינוך${L.authority ? ` — ${L.authority}` : ''}`, bold: true }], { after: 200 }));
-  parts.push(para('שלום רב,'));
-  parts.push(para(`${L.letterDate ? `בתאריך ${heDate(L.letterDate)} ` : ''}התקבל מכתב הזכאות של משרד החינוך${L.authority ? ` לרשות ${L.authority}` : ''}${L.submittedAt ? `, בעקבות דוחות הביצוע שהוגשו בתאריך ${heDate(L.submittedAt)}` : ''}. להלן הסכומים שאושרו למוסדות שבהפעלתכם מול התקצוב שצפינו, והסכום לתשלום למפעיל:`));
+  return parts.join('');
+}
+const DOCX = { para, table, letterhead: docxLetterhead };
+
+/* ---------- גוף המכתב ----------
+   במבנה שרעות הכינה בשנה שעברה (אפרת תשפ"ה): טבלה לכל פרויקט — צפוי, לפי מכתב, אבטחה, סייעות רשות,
+   סייעות רפואיות, תקורה, הפרש, תשלום למפעיל — בלי הפירוט המלא של המכתב. */
+function buildBody(client, L, uncovered, R = DOCX) {
+  const today = new Date().toLocaleDateString('he-IL', { day: 'numeric', month: 'long', year: 'numeric' });
+  const who = L.authority && client.name && !client.name.includes(L.authority) ? `${client.name} — ${L.authority}` : client.name;
+  const n0 = (v) => Number(v) || 0;
+  const parts = [];
+  parts.push(R.letterhead(today));
+  parts.push(R.para([{ text: 'לכבוד: ', bold: true }, { text: who || '' }], { after: 60 }));
+  parts.push(R.para([{ text: 'הנדון: ', bold: true }, { text: `תוכנית החופש הגדול — מכתב הזכאות של משרד החינוך${L.authority ? ` — ${L.authority}` : ''}`, bold: true }], { after: 200 }));
+  parts.push(R.para('שלום רב,'));
+  parts.push(R.para(`${L.letterDate ? `בתאריך ${heDate(L.letterDate)} ` : ''}התקבל מכתב הזכאות של משרד החינוך${L.authority ? ` לרשות ${L.authority}` : ''}${L.submittedAt ? `, בעקבות דוחות הביצוע שהוגשו בתאריך ${heDate(L.submittedAt)}` : ''}. להלן הסכומים שאושרו למוסדות שבהפעלתכם מול התקצוב שצפינו, והסכום לתשלום למפעיל:`));
 
   const H = ['מעמד', 'שם מסגרת', 'סמל', 'תקצוב שצפוי להתקבל', 'התקבל לפי מכתב זכאות', 'אבטחה', 'סייעות רשות', 'סייעות רפואיות', 'תקורה', 'הפרש בין צפי למכתב', 'תשלום למפעיל', 'הסבר לפער'];
   const W = [600, 1150, 720, 900, 900, 640, 820, 640, 820, 880, 900, 1130]; // 10,100 twips — רוחב העמוד לאורך בשוליים של 900
@@ -120,7 +127,7 @@ function buildBody(client, L, uncovered) {
   const grand = { ours: 0, ministry: 0, security: 0, authAides: 0, medAides: 0, overhead: 0, diff: 0, pay: 0 };
   const findings = [];
   for (const rep of L.reports || []) {
-    parts.push(para({ text: rep.label, bold: true, size: 22, color: 'D9731A' }, { before: 160, after: 60 }));
+    parts.push(R.para({ text: rep.label, bold: true, size: 22, color: 'D9731A' }, { before: 160, after: 60 }));
     const rows = [{ header: true, cells: H.map((t, i) => ({ text: t, align: i < 3 ? 'right' : 'left' })) }];
     const t = { ours: 0, ministry: 0, security: 0, authAides: 0, medAides: 0, overhead: 0, diff: 0, pay: 0 };
     for (const r of rep.rows || []) {
@@ -153,26 +160,39 @@ function buildBody(client, L, uncovered) {
     }
     for (const n of rep.notInLetter || []) rows.push({ cells: [{ text: '' }, { text: n.name || '—' }, { text: n.symbol || '' }, { text: nis(n.ours), align: 'left' }, { text: 'לא במכתב', align: 'left', color: 'B42318' }, { text: '' }, { text: '' }, { text: '' }, { text: '' }, { text: '' }, { text: '' }, { text: '' }] });
     rows.push({ total: true, cells: [{ text: 'סה"כ', span: 3 }, { text: nis(t.ours), align: 'left' }, { text: nis(t.ministry), align: 'left' }, { text: t.security ? nis(t.security) : '', align: 'left' }, { text: t.authAides ? nis(t.authAides) : '', align: 'left' }, { text: t.medAides ? nis(t.medAides) : '', align: 'left' }, { text: t.overhead ? nis(t.overhead) : '', align: 'left' }, { text: Math.abs(t.diff) < 2 ? '-' : nis(t.diff), align: 'left', color: t.diff > 0 ? 'B42318' : t.diff < -1 ? '1F7A4D' : undefined }, { text: nis(t.pay), align: 'left' }, { text: '' }] });
-    parts.push(table(rows, W));
+    parts.push(R.table(rows, W));
     for (const k of Object.keys(grand)) grand[k] += t[k];
   }
   if ((L.reports || []).length > 1) {
-    parts.push(para({ text: 'סה"כ לכל הפרויקטים', bold: true, size: 22, color: 'D9731A' }, { before: 160, after: 60 }));
-    parts.push(table([
+    parts.push(R.para({ text: 'סה"כ לכל הפרויקטים', bold: true, size: 22, color: 'D9731A' }, { before: 160, after: 60 }));
+    parts.push(R.table([
       { header: true, cells: [{ text: 'תקצוב שצפוי להתקבל', align: 'left' }, { text: 'התקבל לפי מכתב זכאות', align: 'left' }, { text: 'הוצאות הרשות (אבטחה + סייעות)', align: 'left' }, { text: 'הפרש בין צפי למכתב', align: 'left' }, { text: 'תשלום למפעיל', align: 'left' }] },
       { total: true, cells: [{ text: nis(grand.ours), align: 'left' }, { text: nis(grand.ministry), align: 'left' }, { text: nis(grand.security + grand.authAides), align: 'left' }, { text: Math.abs(grand.diff) < 2 ? '-' : nis(grand.diff), align: 'left', color: grand.diff > 0 ? 'B42318' : grand.diff < -1 ? '1F7A4D' : undefined }, { text: nis(grand.pay), align: 'left' }] },
     ], [1900, 1900, 2000, 1800, 1760]));
   }
-  parts.push(para({ text: '"תקצוב שצפוי להתקבל" — לפי דוח הביצוע שהגשנו; "התקבל לפי מכתב זכאות" — הסכום שאישר המשרד; "אבטחה" ו"סייעות רשות" — הוצאות שהרשות משלמת ישירות ומנכה מההעברה; "תקורה" — תקורת הניהול והתפעול הכלולה בסכום; "תשלום למפעיל" — הסכום שהרשות אמורה להעביר למפעיל (לפי המכתב בניכוי הוצאות הרשות).', size: 17, color: '667085' }, { before: 100, after: 160 }));
-  if (uncovered && uncovered.length) parts.push(para({ text: `פרויקטים שאינם מופיעים במכתב: ${uncovered.map((u) => u.label).join('; ')}.`, size: 18, color: '667085' }));
+  parts.push(R.para({ text: '"תקצוב שצפוי להתקבל" — לפי דוח הביצוע שהגשנו; "התקבל לפי מכתב זכאות" — הסכום שאישר המשרד; "אבטחה" ו"סייעות רשות" — הוצאות שהרשות משלמת ישירות ומנכה מההעברה; "תקורה" — תקורת הניהול והתפעול הכלולה בסכום; "תשלום למפעיל" — הסכום שהרשות אמורה להעביר למפעיל (לפי המכתב בניכוי הוצאות הרשות).', size: 17, color: '667085' }, { before: 100, after: 160 }));
+  if (uncovered && uncovered.length) parts.push(R.para({ text: `פרויקטים שאינם מופיעים במכתב: ${uncovered.map((u) => u.label).join('; ')}.`, size: 18, color: '667085' }));
 
   // הערות קצרות — רק פערים מהותיים לחובת הלקוח
   // ההסברים כבר בעמודת "הסבר לפער" בטבלה (רעות 20.12) — בסוף רק מועד הערעור
-  if (findings.length) parts.push(para(`${L.appealDeadline ? `ניתן להגיש ערעור למשרד החינוך עד ${heDate(L.appealDeadline)}. ` : ''}נשמח לסייע בבחינת ערעור ובאיסוף האסמכתאות.`, { before: 120 }));
-  parts.push(para('עם קבלת ההעברה מהרשות נבצע התאמה בין הסכום שהתקבל לבין הסכום לתשלום למפעיל שלעיל.', { before: 120 }));
-  parts.push(para('לשאלות והבהרות אנו עומדים לרשותכם.'));
-  parts.push(para([{ text: 'בברכה,' }], { before: 240, after: 0 }));
-  parts.push(para([{ text: 'גוטליב את ביטון, רו"ח', bold: true }]));
+  // מית"ר (רעות 20.12.2026): האם הכסף שבמכתב אכן הועבר — לפי המשיכה האחרונה מאתר התשלומים של המשרד
+  const m = L.mitar && L.mitar.mitar;
+  if (m) {
+    const exp = n0(L.mitar.letter && L.mitar.letter.expected);
+    const tol = Math.max(500, exp * 0.01);
+    const status = m.total.paid >= exp - tol ? `הסכום שבמכתב הועבר לרשות במלואו${m.total.paid > exp + tol ? ` (ואף מעבר לו — ${nis(m.total.paid - exp)} נוספים)` : ''}.`
+      : m.total.paid <= 0 ? 'ההעברה לרשות טרם בוצעה; נבדוק שוב במהדורה הבאה של מית"ר.'
+      : `הועברו ${nis(m.total.paid)} מתוך ${nis(exp)}; היתרה ${nis(exp - m.total.paid)} טרם הועברה.`;
+    parts.push(R.para([
+      { text: 'בדיקה מול מית"ר (מערכת התשלומים של משרד החינוך)', bold: true },
+      { text: `, מהדורה ${m.edition || ''}: בנושאי החופש הגדול רשומים למוטב ${m.name || ''} ${nis(m.total.due)} "מגיע", מתוכם שולם ${nis(m.total.paid)}. ${status}` },
+    ], { before: 120 }));
+  }
+  if (findings.length) parts.push(R.para(`${L.appealDeadline ? `ניתן להגיש ערעור למשרד החינוך עד ${heDate(L.appealDeadline)}. ` : ''}נשמח לסייע בבחינת ערעור ובאיסוף האסמכתאות.`, { before: 120 }));
+  parts.push(R.para('עם קבלת ההעברה מהרשות נבצע התאמה בין הסכום שהתקבל לבין הסכום לתשלום למפעיל שלעיל.', { before: 120 }));
+  parts.push(R.para('לשאלות והבהרות אנו עומדים לרשותכם.'));
+  parts.push(R.para([{ text: 'בברכה,' }], { before: 240, after: 0 }));
+  parts.push(R.para([{ text: 'גוטליב את ביטון, רו"ח', bold: true }]));
   return parts.join('');
 }
 
@@ -234,4 +254,46 @@ async function buildClientLetterDocx(client, letter, uncovered) {
   return zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
 }
 
-module.exports = { buildClientLetterDocx };
+/* ---------- אותו מכתב כ-HTML (הורדת PDF דרך הדפסה מהדפדפן; גוף המייל) ---------- */
+const PALETTE_BORDER = '#C9C3BF';
+const hstyle = (o) => Object.entries(o).filter(([, v]) => v != null && v !== '').map(([k, v]) => `${k}:${v}`).join(';');
+function hrun(r) {
+  const t = typeof r === 'string' ? { text: r } : r;
+  if (!t.text) return '';
+  return `<span style="${hstyle({ 'font-weight': t.bold ? 700 : null, 'font-style': t.italic ? 'italic' : null, color: t.color ? '#' + t.color : null, 'font-size': ((t.size || 22) / 2) + 'pt' })}">${esc(t.text)}</span>`;
+}
+function hpara(runs, opts = {}) {
+  const list = (Array.isArray(runs) ? runs : [runs]).map(hrun).join('');
+  const st = hstyle({ 'text-align': opts.align || 'right', 'margin-top': ((opts.before ?? 0) / 20) + 'pt', 'margin-bottom': ((opts.after ?? 120) / 20) + 'pt', 'border-bottom': opts.border ? '2px solid #E07B1A' : null, background: opts.shade ? '#' + opts.shade : null, 'padding-right': opts.bullet ? '14pt' : null });
+  return `<p style="${st}">${opts.bullet ? '• ' : ''}${list || '&nbsp;'}</p>`;
+}
+function htable(rows, widths) {
+  const total = widths.reduce((a, b) => a + b, 0);
+  const cols = widths.map((w) => `<col style="width:${(w / total * 100).toFixed(2)}%">`).join('');
+  const trs = rows.map((r) => {
+    const tds = r.cells.map((c) => {
+      const shade = c.shade || (r.header ? 'EDEAE8' : r.total ? 'F5F3F1' : null);
+      const runs = c.runs || [{ text: c.text ?? '', bold: c.bold || r.header || r.total, color: c.color, size: c.size || (r.header ? 15 : 16) }];
+      const st = hstyle({ border: '1px solid ' + PALETTE_BORDER, padding: '2pt 4pt', 'vertical-align': 'middle', 'text-align': c.align || 'right', background: shade ? '#' + shade : null, 'word-wrap': 'break-word' });
+      return `<td${c.span > 1 ? ` colspan="${c.span}"` : ''} style="${st}">${runs.map(hrun).join('') || '&nbsp;'}</td>`;
+    });
+    return `<tr style="page-break-inside:avoid">${tds.join('')}</tr>`;
+  });
+  return `<table dir="rtl" style="border-collapse:collapse;width:100%;table-layout:fixed;margin-bottom:6pt"><colgroup>${cols}</colgroup>${trs.join('')}</table>`;
+}
+function hletterhead(today) {
+  const logo = fs.existsSync(LOGO_PATH) ? `<img src="data:image/png;base64,${fs.readFileSync(LOGO_PATH).toString('base64')}" alt="גוטליב את ביטון" style="height:${LOGO_CM}cm">` : '';
+  return `<div style="display:flex;justify-content:space-between;align-items:center;border-bottom:2px solid #E07B1A;padding-bottom:6pt;margin-bottom:12pt"><div>${logo}</div><div style="font-size:10pt;color:#667085"><span style="font-weight:700;color:#4A4440">גוטליב את ביטון, רו"ח</span>   ·   ${esc(today)}</div></div>`;
+}
+const HTML = { para: hpara, table: htable, letterhead: hletterhead };
+
+/* opts.print — הדפסה אוטומטית בפתיחה (הדפדפן מציע "שמירה כ-PDF") */
+function buildClientLetterHtml(client, letter, uncovered, opts = {}) {
+  const body = buildBody(client, letter, uncovered, HTML);
+  const title = `מכתב זכאות — ${client.name || ''}${letter.authority ? ' — ' + letter.authority : ''}`;
+  return `<!DOCTYPE html><html lang="he" dir="rtl"><head><meta charset="utf-8"><title>${esc(title)}</title>
+<style>@page{size:A4;margin:14mm 12mm} html,body{background:#fff} body{font-family:Arial,Helvetica,sans-serif;font-size:11pt;color:#1F2937;margin:0 auto;padding:12mm;max-width:190mm;direction:rtl} p{line-height:1.38} @media print{body{padding:0;max-width:none}}</style></head>
+<body>${body}${opts.print ? '<script>window.addEventListener("load",function(){setTimeout(function(){window.print()},400)})</script>' : ''}</body></html>`;
+}
+
+module.exports = { buildClientLetterDocx, buildClientLetterHtml };

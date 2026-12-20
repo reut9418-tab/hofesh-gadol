@@ -7,11 +7,12 @@ const express = require('express');
 const router = express.Router();
 const multer = require('multer');
 const { getDB } = require('../db');
-const { buildClientLetterDocx } = require('../lib/entitlementDocx');
+const { buildClientLetterDocx, buildClientLetterHtml } = require('../lib/entitlementDocx');
 const { costDataForReport } = require('../lib/reportCosts');
 const { aideTypeForPayer } = require('../lib/fillMinistry');
 const { parseEntitlementLetter, BASKET_HEB } = require('../lib/entitlementLetter');
 const { fetchMitar, summarizeSummer } = require('../lib/mitar');
+const mailer = require('../lib/mailer');
 
 /* הסבר קצר ללקוח למה המשרד אישר פחות: בקרת שטח (ילדים), הוצאות מעל הנורמטיבי שלא הוכרו, איוש, או הערת המשרד */
 function explainShortfall(it, baskets, ours, ministry) {
@@ -210,7 +211,7 @@ async function buildEntitlements(db, client, onlyLetterId, withCosts = false) {
         rows.push({
           itemId: it.id, symbol: it.symbol, name: (inst && inst.name) || it.name || '', statusType: it.status_type, note: it.note || null,
           ministry, ministryAides: Number(it.payment_aides) || 0, ours, oursAides, diff, pct,
-          significant: diff != null && (Math.abs(diff) > SIGNIFICANT_ABS || (pct != null && Math.abs(pct) > SIGNIFICANT_PCT)),
+          significant: diff != null && (diff < -SIGNIFICANT_ABS || (pct != null && pct < -SIGNIFICANT_PCT)), // רק חוסר; עודף אינו בעיה (רעות 20.12.2026)
           kids: { reported: it.kids_reported, control: it.kids_control, eligible: it.kids_eligible, ours: inst ? inst.children_count : null },
           netActual: it.net_actual, netNormative: it.net_normative, flexAddition: it.flex_addition, stateShare: it.state_share, staffingOk: it.staffing_ok,
           baskets, inSystem: !!inst, operators,
@@ -265,12 +266,61 @@ router.get('/clients/:clientId/entitlement-letters/:id/client-letter.docx', ah(a
   if (!client) return res.status(404).json({ error: 'לקוח לא נמצא' });
   const data = await buildEntitlements(db, client, parseInt(req.params.id), true);
   if (!data.letters.length) return res.status(404).json({ error: 'מכתב לא נמצא' });
+  data.letters[0].mitar = mitarComparison(data.letters[0], await latestSnapshot(db, data.letters[0].id));
   const buf = await buildClientLetterDocx(data.client, data.letters[0], data.uncovered);
   const name = `מכתב זכאות — ${client.name} — ${data.letters[0].authority || ''}.docx`;
   res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
   res.setHeader('Content-Disposition', `attachment; filename="entitlement_${req.params.id}.docx"; filename*=UTF-8''${encodeURIComponent(name)}`);
   res.send(buf);
 }));
+
+/* ---------- אותו מכתב כדף HTML — "הורדת PDF": נפתח ומציע הדפסה/שמירה כ-PDF (רעות 20.12.2026) ---------- */
+async function letterBundle(db, clientId, letterId) {
+  const client = await db.prepare('SELECT * FROM clients WHERE id = ?').get(clientId);
+  if (!client) return { error: 'לקוח לא נמצא' };
+  const data = await buildEntitlements(db, client, letterId, true);
+  if (!data.letters.length) return { error: 'מכתב לא נמצא' };
+  data.letters[0].mitar = mitarComparison(data.letters[0], await latestSnapshot(db, letterId));
+  return { client, data, letter: data.letters[0] };
+}
+router.get('/clients/:clientId/entitlement-letters/:id/client-letter.html', ah(async (req, res) => {
+  const b = await letterBundle(getDB(), parseInt(req.params.clientId), parseInt(req.params.id));
+  if (b.error) return res.status(404).send(b.error);
+  res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  res.send(buildClientLetterHtml(b.data.client, b.letter, b.data.uncovered, { print: req.query.print !== '0' }));
+}));
+
+/* ---------- שליחה ללקוח במייל: הודעה + המכתב ב-Word מצורף ---------- */
+router.get('/clients/:clientId/entitlement-letters/:id/mail', ah(async (req, res) => {
+  const db = getDB();
+  const client = await db.prepare('SELECT id, name, email FROM clients WHERE id = ?').get(parseInt(req.params.clientId));
+  if (!client) return res.status(404).json({ error: 'לקוח לא נמצא' });
+  const log = await db.prepare('SELECT id, sent_to, cc, subject, sent_at FROM entitlement_mail_log WHERE letter_id = ? ORDER BY id DESC').all(parseInt(req.params.id));
+  res.json({ ...mailer.status(), clientEmail: client.email || '', log });
+}));
+router.post('/clients/:clientId/entitlement-letters/:id/mail', express.json(), ah(async (req, res) => {
+  const db = getDB();
+  const { to, cc, subject, message } = req.body || {};
+  const toV = mailer.validateAddrs(to), ccV = mailer.validateAddrs(cc);
+  if (!toV.list.length) return res.status(400).json({ error: 'חסרה כתובת מייל של הלקוח' });
+  if (toV.bad.length || ccV.bad.length) return res.status(400).json({ error: 'כתובת מייל לא תקינה: ' + [...toV.bad, ...ccV.bad].join(', ') });
+  if (!mailer.isConfigured()) return res.status(503).json({ error: 'לא הוגדרה תיבת דואר לשליחה בשרת (SMTP). יש להגדיר SMTP_HOST, SMTP_USER, SMTP_PASS ב-Render.' });
+  const b = await letterBundle(db, parseInt(req.params.clientId), parseInt(req.params.id));
+  if (b.error) return res.status(404).json({ error: b.error });
+  const docx = await buildClientLetterDocx(b.data.client, b.letter, b.data.uncovered);
+  const fname = `מכתב זכאות — ${b.client.name}${b.letter.authority ? ' — ' + b.letter.authority : ''}.docx`;
+  const subj = String(subject || '').trim() || `תוכנית החופש הגדול — מכתב הזכאות של משרד החינוך${b.letter.authority ? ' — ' + b.letter.authority : ''}`;
+  const text = String(message || '').trim() || 'שלום רב,\n\nמצורף מכתב עם תוצאות ההשוואה בין דוח הביצוע שהגשנו לבין מכתב הזכאות של משרד החינוך.\n\nבברכה,\nגוטליב את ביטון, רו"ח';
+  const html = '<div dir="rtl" style="font-family:Arial,sans-serif;font-size:14px;line-height:1.6">' + text.split('\n').map((l) => l ? escapeHtml(l) : '<br>').join('<br>') + '</div>';
+  let result;
+  try { result = await mailer.send({ to, cc, subject: subj, text, html, attachments: [{ filename: fname, content: docx, contentType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' }] }); }
+  catch (e) { return res.status(502).json({ error: 'השליחה נכשלה: ' + e.message }); }
+  const sentAt = new Date().toISOString();
+  await db.prepare('INSERT INTO entitlement_mail_log (letter_id, client_id, sent_to, cc, subject, message_id, sent_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(b.letter.id, b.client.id, toV.list.join(', '), ccV.list.join(', '), subj, result.messageId || null, sentAt);
+  if ((b.client.email || '') !== toV.list.join(', ')) await db.prepare('UPDATE clients SET email = ? WHERE id = ?').run(toV.list.join(', '), b.client.id);
+  res.json({ ok: true, sentTo: toV.list, sentAt, rejected: result.rejected });
+}));
+const escapeHtml = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 /* ---------- הקובץ המקורי ---------- */
 router.get('/entitlement-letters/:id/pdf', ah(async (req, res) => {
@@ -287,8 +337,8 @@ router.get('/entitlement-letters/:id/pdf', ah(async (req, res) => {
 /* ---------- מחיקת מכתב ---------- */
 /* מית"ר מול המכתב: מה המשרד רושם כמגיע/שולם בנושאי הקיץ למוטב, מול הזכאות הסופית, המקדמות וההשלמה במכתב */
 function mitarComparison(L, snap) {
-  const summaries = (() => { try { return JSON.parse(L.summaries || '[]'); } catch { return []; } })();
-  const extras = (() => { try { return JSON.parse(L.extras || '[]'); } catch { return []; } })();
+  const parse = (v) => { if (Array.isArray(v)) return v; try { return JSON.parse(v || '[]'); } catch { return []; } };
+  const summaries = parse(L.summaries), extras = parse(L.extras);
   const tot = summaries.find((s) => s.status === 'סה"כ')?.amounts;
   const per = summaries.filter((s) => s.status !== 'סה"כ' && !/· סה"כ$/.test(s.status));
   const sum = (k) => tot?.[k] ?? per.reduce((t, s) => t + (s.amounts?.[k] || 0), 0);

@@ -202,6 +202,7 @@ async function migrate(db) {
   await add('clients', 'manage_notes TEXT');
   // צ'ק-ליסט הניהול המלא (JSON): הצעת מחיר/חשבון/מייל/חומר/מי מטפל/אנשי קשר...
   await add('clients', 'manage_data TEXT');
+  await add('clients', 'email TEXT'); // כתובת לשליחת מכתבים ללקוח (רעות 20.12.2026)
   await add('clients', 'enrich_split TEXT'); // פיצול כרטסת העשרה כללית: 'headroom' = 75% לכולם והיתרה למיצוי (רעות 19.10, לביא)
   // שם הגן/בי"ס כפי שמופיע בשורת העובד בדוח העלות — לשיוך סמל אוטומטי מול ההרשמה
   await add('cost_rows', 'inst_name TEXT');
@@ -261,6 +262,10 @@ async function migrate(db) {
     rows TEXT, fetched_at TEXT
   )`);
   await db.exec('CREATE INDEX IF NOT EXISTS mitar_snapshots_letter ON mitar_snapshots (letter_id)');
+  // יומן שליחת מכתבי זכאות ללקוחות במייל מהתוכנה
+  await db.exec(`CREATE TABLE IF NOT EXISTS entitlement_mail_log (
+    ${pg ? 'id SERIAL PRIMARY KEY' : 'id INTEGER PRIMARY KEY AUTOINCREMENT'}, letter_id INTEGER NOT NULL, client_id INTEGER, sent_to TEXT, cc TEXT, subject TEXT, message_id TEXT, sent_at TEXT
+  )`);
   for (const c of ['program TEXT', 'note TEXT', 'kids_detail TEXT']) await add('entitlement_items', c); // תשפ"ו: תקופה לכל מוסד; הערה (אין זכאות); פירוט ילדים רגיל/מיוחד
   await add('entitlement_letters', 'extras TEXT'); // תוספות לזכאות (רכז רשותי, סייעות)
   // הטבלאות שנוצרו לפני התיקון (14.12) עם REAL — מומרות (אידמפוטנטי)
@@ -272,7 +277,7 @@ async function migrate(db) {
   }
   await db.exec(`CREATE TABLE IF NOT EXISTS entitlement_letter_blobs (letter_id INTEGER PRIMARY KEY, data ${pg ? 'BYTEA' : 'BLOB'})`);
   // אבטחה: RLS דולק בכל הטבלאות (שער הרגרסיה בודק); השרת מתחבר כבעלים ולכן אינו מושפע
-  if (pg) for (const t of ['entitlement_letters', 'entitlement_items', 'entitlement_letter_blobs', 'mitar_snapshots']) { try { await db.exec(`ALTER TABLE ${t} ENABLE ROW LEVEL SECURITY`); } catch { /* כבר דולק */ } }
+  if (pg) for (const t of ['entitlement_letters', 'entitlement_items', 'entitlement_letter_blobs', 'mitar_snapshots', 'entitlement_mail_log']) { try { await db.exec(`ALTER TABLE ${t} ENABLE ROW LEVEL SECURITY`); } catch { /* כבר דולק */ } }
   // נגזרות קובץ המשרד (מוסדות, שיוכי עובדים, הוצאות...) כ-JSON — כדי לא
   // לפענח מחדש את הקובץ אחרי כל אתחול (lib/fileMetaStore.js)
   await db.exec(`CREATE TABLE IF NOT EXISTS report_file_meta (
