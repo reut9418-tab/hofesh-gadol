@@ -262,6 +262,12 @@ async function migrate(db) {
     rows TEXT, fetched_at TEXT
   )`);
   await db.exec('CREATE INDEX IF NOT EXISTS mitar_snapshots_letter ON mitar_snapshots (letter_id)');
+  // תור בקשות משיכה ממית"ר (21.12.2026): אתר המשרד חוסם את השרת בחו"ל (503), לכן סוכן במחשב המשרד מושך ומחזיר
+  await db.exec(`CREATE TABLE IF NOT EXISTS mitar_requests (
+    ${pg ? 'id SERIAL PRIMARY KEY' : 'id INTEGER PRIMARY KEY AUTOINCREMENT'}, letter_id INTEGER NOT NULL, beneficiary TEXT, status TEXT DEFAULT 'pending',
+    requested_at TEXT, done_at TEXT, error TEXT
+  )`);
+  await db.exec('CREATE INDEX IF NOT EXISTS mitar_requests_status ON mitar_requests (status)');
   // יומן שליחת מכתבי זכאות ללקוחות במייל מהתוכנה
   await db.exec(`CREATE TABLE IF NOT EXISTS entitlement_mail_log (
     ${pg ? 'id SERIAL PRIMARY KEY' : 'id INTEGER PRIMARY KEY AUTOINCREMENT'}, letter_id INTEGER NOT NULL, client_id INTEGER, sent_to TEXT, cc TEXT, subject TEXT, message_id TEXT, sent_at TEXT
@@ -277,7 +283,7 @@ async function migrate(db) {
   }
   await db.exec(`CREATE TABLE IF NOT EXISTS entitlement_letter_blobs (letter_id INTEGER PRIMARY KEY, data ${pg ? 'BYTEA' : 'BLOB'})`);
   // אבטחה: RLS דולק בכל הטבלאות (שער הרגרסיה בודק); השרת מתחבר כבעלים ולכן אינו מושפע
-  if (pg) for (const t of ['entitlement_letters', 'entitlement_items', 'entitlement_letter_blobs', 'mitar_snapshots', 'entitlement_mail_log']) { try { await db.exec(`ALTER TABLE ${t} ENABLE ROW LEVEL SECURITY`); } catch { /* כבר דולק */ } }
+  if (pg) for (const t of ['entitlement_letters', 'entitlement_items', 'entitlement_letter_blobs', 'mitar_snapshots', 'entitlement_mail_log', 'mitar_requests']) { try { await db.exec(`ALTER TABLE ${t} ENABLE ROW LEVEL SECURITY`); } catch { /* כבר דולק */ } }
   // נגזרות קובץ המשרד (מוסדות, שיוכי עובדים, הוצאות...) כ-JSON — כדי לא
   // לפענח מחדש את הקובץ אחרי כל אתחול (lib/fileMetaStore.js)
   await db.exec(`CREATE TABLE IF NOT EXISTS report_file_meta (

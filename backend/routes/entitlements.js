@@ -358,11 +358,43 @@ function mitarComparison(L, snap) {
 async function latestSnapshot(db, letterId) {
   return db.prepare('SELECT * FROM mitar_snapshots WHERE letter_id = ? ORDER BY id DESC LIMIT 1').get(letterId);
 }
+/* ---------- מית"ר: משיכה ישירה או דרך סוכן במשרד ----------
+   אתר המשרד מחזיר 503 לשרת שלנו (חו"ל) — 21.12.2026. כשהמשיכה הישירה נחסמת, הבקשה נרשמת בתור
+   (mitar_requests) וסוכן שרץ במחשב המשרד (backend/scripts/mitar-agent.js) מושך ומחזיר את התוצאה. */
+let directBlockedUntil = 0;              // אחרי חסימה — 6 שעות בלי ניסיונות ישירים
+let agentSeenAt = null;                  // מתי הסוכן שאל לאחרונה (לזיהוי "הסוכן כבוי")
+const BLOCKED_RE = /HTTP (403|429|5\d\d)|דף לא צפוי|aborted|ECONN|ETIMEDOUT|fetch failed/i;
+const agentAuth = (req, res, next) => {
+  const want = process.env.MITAR_AGENT_TOKEN;
+  if (want && req.get('x-agent-token') !== want) return res.status(401).json({ error: 'סוכן לא מורשה' });
+  next();
+};
+async function saveSnapshot(db, L, beneficiary, data) {
+  if (!L.beneficiary_symbol || L.beneficiary_symbol !== beneficiary) await db.prepare('UPDATE entitlement_letters SET beneficiary_symbol = ? WHERE id = ?').run(beneficiary, L.id);
+  await db.prepare('INSERT INTO mitar_snapshots (letter_id, beneficiary, name, edition, rows, fetched_at) VALUES (?, ?, ?, ?, ?, ?)')
+    .run(L.id, beneficiary, data.name || null, data.edition || null, JSON.stringify(data.rows || []), data.fetchedAt || new Date().toISOString());
+  L.beneficiary_symbol = beneficiary;
+}
+async function queueState(db, letterId) {
+  const pending = await db.prepare("SELECT id, requested_at FROM mitar_requests WHERE letter_id = ? AND status = 'pending' ORDER BY id DESC LIMIT 1").get(letterId);
+  const last = await db.prepare("SELECT status, error, done_at FROM mitar_requests WHERE letter_id = ? AND status <> 'pending' ORDER BY id DESC LIMIT 1").get(letterId);
+  return {
+    pending: pending ? { id: pending.id, requestedAt: pending.requested_at } : null,
+    lastError: last && last.status === 'error' ? { error: last.error, at: last.done_at } : null,
+    agentSeenAt,
+  };
+}
+async function enqueue(db, L, beneficiary) {
+  const existing = await db.prepare("SELECT id FROM mitar_requests WHERE letter_id = ? AND status = 'pending' LIMIT 1").get(L.id);
+  if (existing) return existing.id;
+  if (!L.beneficiary_symbol || L.beneficiary_symbol !== beneficiary) await db.prepare('UPDATE entitlement_letters SET beneficiary_symbol = ? WHERE id = ?').run(beneficiary, L.id);
+  return (await db.prepare("INSERT INTO mitar_requests (letter_id, beneficiary, status, requested_at) VALUES (?, ?, 'pending', ?)").run(L.id, beneficiary, new Date().toISOString())).lastInsertRowid;
+}
 router.get('/entitlement-letters/:id/mitar', ah(async (req, res) => {
   const db = getDB();
   const L = await db.prepare('SELECT * FROM entitlement_letters WHERE id = ?').get(parseInt(req.params.id));
   if (!L) return res.status(404).json({ error: 'מכתב לא נמצא' });
-  res.json(mitarComparison(L, await latestSnapshot(db, L.id)));
+  res.json({ ...mitarComparison(L, await latestSnapshot(db, L.id)), queue: await queueState(db, L.id) });
 }));
 router.post('/entitlement-letters/:id/mitar', express.json(), ah(async (req, res) => {
   const db = getDB();
@@ -370,13 +402,50 @@ router.post('/entitlement-letters/:id/mitar', express.json(), ah(async (req, res
   if (!L) return res.status(404).json({ error: 'מכתב לא נמצא' });
   const beneficiary = String((req.body && req.body.beneficiary) || L.beneficiary_symbol || '').replace(/\D/g, '');
   if (!beneficiary) return res.status(400).json({ error: 'אין סמל מוטב — במכתב לא זוהה סמל מוטב, יש להקליד אותו' });
-  let data;
-  try { data = await fetchMitar(beneficiary); } catch (e) { return res.status(502).json({ error: 'משיכה ממית"ר נכשלה: ' + e.message }); }
-  if (!L.beneficiary_symbol || L.beneficiary_symbol !== beneficiary) await db.prepare('UPDATE entitlement_letters SET beneficiary_symbol = ? WHERE id = ?').run(beneficiary, L.id);
-  await db.prepare('INSERT INTO mitar_snapshots (letter_id, beneficiary, name, edition, rows, fetched_at) VALUES (?, ?, ?, ?, ?, ?)')
-    .run(L.id, beneficiary, data.name, data.edition, JSON.stringify(data.rows), data.fetchedAt);
-  L.beneficiary_symbol = beneficiary;
-  res.json(mitarComparison(L, await latestSnapshot(db, L.id)));
+  const direct = process.env.MITAR_DIRECT !== '0' && Date.now() > directBlockedUntil;
+  if (direct) {
+    try {
+      const data = await fetchMitar(beneficiary);
+      await saveSnapshot(db, L, beneficiary, data);
+      return res.json({ ...mitarComparison(L, await latestSnapshot(db, L.id)), queue: await queueState(db, L.id) });
+    } catch (e) {
+      if (!BLOCKED_RE.test(e.message)) return res.status(502).json({ error: 'משיכה ממית"ר נכשלה: ' + e.message });
+      directBlockedUntil = Date.now() + 6 * 3600 * 1000;
+      console.warn('[mitar] direct fetch blocked, switching to agent queue:', e.message);
+    }
+  }
+  const requestId = await enqueue(db, L, beneficiary);
+  res.status(202).json({ queued: true, requestId, ...mitarComparison(L, await latestSnapshot(db, L.id)), queue: await queueState(db, L.id) });
+}));
+/* הסוכן במשרד: מה ממתין (ועם ?all=1 — כל המכתבים עם סמל מוטב, לרענון יומי) */
+router.get('/mitar/agent/pending', agentAuth, ah(async (req, res) => {
+  const db = getDB();
+  agentSeenAt = new Date().toISOString();
+  const pending = await db.prepare("SELECT id, letter_id, beneficiary, requested_at FROM mitar_requests WHERE status = 'pending' ORDER BY id").all();
+  const out = { pending: pending.map((r) => ({ requestId: r.id, letterId: r.letter_id, beneficiary: r.beneficiary, requestedAt: r.requested_at })) };
+  if (req.query.all === '1') {
+    const letters = await db.prepare("SELECT id, beneficiary_symbol, authority_name FROM entitlement_letters WHERE beneficiary_symbol IS NOT NULL AND beneficiary_symbol <> '' ORDER BY id").all();
+    out.letters = letters.map((l) => ({ letterId: l.id, beneficiary: l.beneficiary_symbol, authority: l.authority_name }));
+  }
+  res.json(out);
+}));
+router.post('/mitar/agent/result', agentAuth, express.json({ limit: '5mb' }), ah(async (req, res) => {
+  const db = getDB();
+  agentSeenAt = new Date().toISOString();
+  const { requestId, letterId, beneficiary, data, error } = req.body || {};
+  const L = await db.prepare('SELECT * FROM entitlement_letters WHERE id = ?').get(parseInt(letterId));
+  if (!L) return res.status(404).json({ error: 'מכתב לא נמצא' });
+  const code = String(beneficiary || L.beneficiary_symbol || '').replace(/\D/g, '');
+  const now = new Date().toISOString();
+  if (data && Array.isArray(data.rows)) {
+    await saveSnapshot(db, L, code, data);
+    if (requestId) await db.prepare("UPDATE mitar_requests SET status = 'done', done_at = ? WHERE id = ?").run(now, requestId);
+    else await db.prepare("UPDATE mitar_requests SET status = 'done', done_at = ? WHERE letter_id = ? AND status = 'pending'").run(now, L.id);
+    return res.json({ ok: true, snapshot: true });
+  }
+  const msg = String(error || 'הסוכן לא החזיר נתונים').slice(0, 500);
+  if (requestId) await db.prepare("UPDATE mitar_requests SET status = 'error', done_at = ?, error = ? WHERE id = ?").run(now, msg, requestId);
+  res.json({ ok: true, snapshot: false });
 }));
 
 router.delete('/entitlement-letters/:id', ah(async (req, res) => {
@@ -386,6 +455,7 @@ router.delete('/entitlement-letters/:id', ah(async (req, res) => {
   await db.prepare('DELETE FROM entitlement_items WHERE letter_id = ?').run(id);
   await db.prepare('DELETE FROM entitlement_letter_blobs WHERE letter_id = ?').run(id);
   await db.prepare('DELETE FROM mitar_snapshots WHERE letter_id = ?').run(id);
+  await db.prepare('DELETE FROM mitar_requests WHERE letter_id = ?').run(id);
   await db.prepare('DELETE FROM entitlement_letters WHERE id = ?').run(id);
   res.json({ ok: true });
 }));

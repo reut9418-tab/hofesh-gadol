@@ -150,12 +150,25 @@ function MitarPanel({ L }: { L: EntitlementLetter }) {
   const [code, setCode] = useState(L.beneficiarySymbol || '');
   const [open, setOpen] = useState(false);
   useEffect(() => { getMitar(L.id).then(setData).catch(() => setData(null)); }, [L.id]);
+  // כשהבקשה בתור (הסוכן במשרד מושך) — בודקים כל 5 שניות עד 4 דקות
+  const pendingId = data?.queue?.pending?.id ?? null;
+  useEffect(() => {
+    if (!pendingId) return;
+    let n = 0;
+    const t = setInterval(async () => {
+      try { const d = await getMitar(L.id); setData(d); if (!d.queue?.pending || ++n > 48) clearInterval(t); } catch { /* ננסה שוב */ }
+    }, 5000);
+    return () => clearInterval(t);
+  }, [pendingId, L.id]);
   const pull = async () => {
     setBusy(true); setErr(null);
     try { setData(await fetchMitarNow(L.id, code || undefined)); }
     catch (e: any) { setErr(e?.response?.data?.error || e?.message || 'שגיאה'); }
     finally { setBusy(false); }
   };
+  const q = data?.queue;
+  const agentOnline = !!q?.agentSeenAt && Date.now() - new Date(q.agentSeenAt).getTime() < 2 * 60 * 1000;
+  const waiting = !!q?.pending;
   const m = data?.mitar;
   const exp = data?.letter.expected ?? 0;
   // סכום שמופיע במית"ר = הועבר לרשות (רעות 20.12.2026); אין משמעות לעמודת "שולם"
@@ -167,11 +180,13 @@ function MitarPanel({ L }: { L: EntitlementLetter }) {
         <label style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 12, color: T.inkSoft }}>סמל מוטב
           <input value={code} onChange={(e) => setCode(e.target.value)} placeholder="מהמכתב" style={{ width: 90, fontSize: 12, padding: '2px 6px', border: `1px solid ${T.line}`, borderRadius: 6 }} />
         </label>
-        <button disabled={busy || !code} onClick={pull} style={{ ...btn('primary'), fontSize: 12, padding: '4px 10px' }}>{busy ? 'מושך…' : m ? 'משיכה מחדש' : 'משיכה ממית"ר'}</button>
+        <button disabled={busy || waiting || !code} onClick={pull} style={{ ...btn('primary'), fontSize: 12, padding: '4px 10px' }}>{busy ? 'מושך…' : waiting ? 'ממתין לסוכן…' : m ? 'משיכה מחדש' : 'משיכה ממית"ר'}</button>
         {m && <span style={{ fontSize: 11.5, color: T.inkSoft }}>{m.name} · מהדורה {m.edition || '?'} · נמשך {dateHe(m.fetchedAt)}</span>}
         {m && <button onClick={() => setOpen(!open)} style={{ border: 'none', background: 'transparent', color: T.teal, cursor: 'pointer', fontSize: 12 }}>{open ? 'הסתר פירוט' : 'פירוט לפי נושא'}</button>}
       </div>
       {err && <div style={{ fontSize: 12, color: T.red }}>{err}</div>}
+      {waiting && <div style={{ fontSize: 12, color: T.amber }}>⏳ הבקשה נרשמה; הסוכן במחשב המשרד מושך ממית"ר ומעדכן כאן תוך דקה או שתיים{agentOnline ? '' : ' — הסוכן במחשב המשרד לא דיווח בדקות האחרונות (המחשב כבוי?). הבקשה תטופל כשיחזור.'}</div>}
+      {!waiting && !err && q?.lastError && (!m || new Date(q.lastError.at) > new Date(m.fetchedAt)) && <div style={{ fontSize: 12, color: T.red }}>המשיכה האחרונה נכשלה: {q.lastError.error}</div>}
       {!m && !err && <div style={{ fontSize: 11.5, color: T.inkSoft }}>עוד לא נמשך. סכום שמופיע במית"ר בנושאי הקיץ = הועבר לרשות; המהדורה מתעדכנת בתחילת כל חודש.</div>}
       {m && data && (
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(160px,1fr))', gap: 8 }}>

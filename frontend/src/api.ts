@@ -478,6 +478,8 @@ export type MitarComparison = {
   letter: { final: number; advance: number; completion: number; extrasCompletion: number; expected: number };
   mitar: { id: number; beneficiary: string; name: string; edition: string | null; fetchedAt: string; topics: MitarTopic[]; total: { due: number; paid: number; diff: number }; otherCount: number } | null;
   diffDue?: number; diffPaid?: number;
+  queued?: boolean; requestId?: number;
+  queue?: { pending: { id: number; requestedAt: string } | null; lastError: { error: string; at: string } | null; agentSeenAt: string | null };
 };
 export const entitlementClientLetterHtmlUrl = (clientId: number, id: number) => `${API_BASE}/clients/${clientId}/entitlement-letters/${id}/client-letter.html`;
 export type MailInfo = { configured: boolean; from: string | null; clientEmail: string; log: { id: number; sent_to: string; cc: string; subject: string; sent_at: string }[] };
