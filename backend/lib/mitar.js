@@ -55,7 +55,13 @@ async function fetchMitar(beneficiary, { fetchImpl = fetch, timeoutMs = 30000 } 
   res = await follow(await post(home, { ...hidden(html), 'ctl00$Main$rbtnMtv': '1', 'ctl00$Main$rblInp': '1', 'ctl00$Main$inpSml': code, 'ctl00$Main$inpShem': '', 'ctl00$Main$btnOK': 'חפש' }, home), home);
   html = await res.text();
   const row = html.match(new RegExp(`RowClick\\(event,&#39;([^&]+)&#39;\\)"[^>]*>\\s*<td[^>]*>\\s*${code}\\s*</td>\\s*<td[^>]*>([^<]*)</td>`));
-  if (!row) throw new Error(`סמל מוטב ${code} לא נמצא במית"ר`);
+  if (!row) {
+    // אבחון: מה אתר המשרד החזיר לשרת (ייתכן שהוא חוסם כתובות מחו"ל או מחזיר דף אחר)
+    const title = (html.match(/<title[^>]*>([^<]*)<\/title>/i) || [])[1] || '';
+    const hint = res.status !== 200 ? `HTTP ${res.status}` : html.includes('gvMtvList') ? 'טבלת מוטבים ריקה' : `דף לא צפוי (${html.length} תווים${title ? ', כותרת: ' + title.trim() : ''})`;
+    console.warn('[mitar] no row for', code, hint, html.slice(0, 300).replace(/\s+/g, ' '));
+    throw new Error(`סמל מוטב ${code} לא נמצא במית"ר — ${hint}`);
+  }
   const name = decode(row[2]);
   // 3) בחירת השורה (postback) — קובע את המוטב ב-session
   res = await follow(await post(home, { ...hidden(html), __EVENTTARGET: row[1], 'ctl00$Main$rbtnMtv': '1', 'ctl00$Main$rblInp': '1', 'ctl00$Main$inpSml': code, 'ctl00$Main$inpShem': '' }, home), home);
