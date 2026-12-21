@@ -38,7 +38,7 @@ async function api(method, p, body) {
     const r = await fetch(SERVER + p, { method, headers: headers(), body: body ? JSON.stringify(body) : undefined, signal: ctl.signal });
     const txt = await r.text();
     let j = null; try { j = JSON.parse(txt); } catch { /* לא JSON */ }
-    if (!r.ok) throw new Error(`${method} ${p} → HTTP ${r.status} ${(j && j.error) || txt.slice(0, 120)}`);
+    if (!r.ok) throw new Error(`${method} ${p} → HTTP ${r.status}${j && j.error ? ' ' + j.error : txt.trim().startsWith('<') ? '' : ' ' + txt.slice(0, 120).replace(/\s+/g, ' ')}`);
     return j;
   } finally { clearTimeout(t); }
 }
