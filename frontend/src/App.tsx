@@ -4,9 +4,11 @@ import { FirmLogo } from './ui';
 import Dashboard from './pages/Dashboard';
 import ClientView from './pages/ClientView';
 import ReportView from './pages/ReportView';
+import EntitlementOverview from './pages/EntitlementOverview';
 
 export type Nav =
   | { view: 'dashboard' }
+  | { view: 'entitlements' }
   | { view: 'client'; clientId: number }
   | { view: 'report'; reportId: number; clientId: number };
 
@@ -40,6 +42,7 @@ export default function App() {
   const go = useCallback((n: Nav) => setNav(n), []);
 
   const crumb: { label: string; onClick?: () => void }[] = [{ label: 'לוח שליטה', onClick: () => go({ view: 'dashboard' }) }];
+  if (nav.view === 'entitlements') crumb.push({ label: 'מעקב מכתבי זכאות' });
   if (nav.view === 'client') crumb.push({ label: 'לקוח' });
   if (nav.view === 'report') {
     crumb.push({ label: 'לקוח', onClick: () => go({ view: 'client', clientId: nav.clientId }) });
@@ -92,6 +95,7 @@ export default function App() {
 
       <main style={{ maxWidth: 1060, margin: '0 auto', padding: '24px 20px' }}>
         {nav.view === 'dashboard' && <Dashboard go={go} />}
+        {nav.view === 'entitlements' && <EntitlementOverview go={go} />}
         {nav.view === 'client' && <ClientView clientId={nav.clientId} go={go} />}
         {nav.view === 'report' && <ReportView reportId={nav.reportId} clientId={nav.clientId} go={go} />}
       </main>

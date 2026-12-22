@@ -87,6 +87,7 @@ export default function Dashboard({ go }: { go: (n: Nav) => void }) {
       <section style={card}>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
           <span style={{ fontWeight: 700, fontSize: 15, marginInlineEnd: 'auto' }}>לוח השליטה — כל הלקוחות</span>
+          <button onClick={() => go({ view: 'entitlements' })} style={{ ...btn('primary'), fontSize: 12.5 }}>📬 מעקב מכתבי זכאות — כל הדוחות</button>
           {tree.length > 0 && (
             <input placeholder="חיפוש לקוח / רשות / דוח" value={query} onChange={(e) => setQuery(e.target.value)}
               style={{ ...input, flex: '0 1 260px' }} />

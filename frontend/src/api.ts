@@ -489,4 +489,15 @@ export const sendLetterMail = async (clientId: number, id: number, body: { to: s
 export const getMitar = (letterId: number): Promise<MitarComparison> => api.get(`/entitlement-letters/${letterId}/mitar`).then((r) => r.data);
 export const fetchMitarNow = async (letterId: number, beneficiary?: string): Promise<MitarComparison> => { await wakeServer(); return api.post(`/entitlement-letters/${letterId}/mitar`, { beneficiary }).then((r) => r.data); };
 
+/* מעקב כולל: כל הדוחות מול מכתבי הזכאות ומית"ר */
+export type OverviewRow = {
+  clientId: number; clientName: string; reportId: number; label: string; framework?: string; program?: string;
+  hasFinalFile: boolean; finalFileAt?: string | null;
+  letter: { id: number; date: string | null; authority: string | null; totalEntitlement: number | null; appealDeadline: string | null } | null;
+  ministry: number | null; ours: number | null; diff: number | null; compared?: number; missingOurs?: number; significant?: number; notInLetter?: number;
+  mitar: { history: boolean; transferred: number; basis: number; diff: number | null; fetchedAt: string; months: { payMonth: string; due: number }[] } | null;
+};
+export type EntitlementOverview = { generatedAt: string; rows: OverviewRow[]; summary: { reports: number; withFinal: number; withLetter: number; finalNoLetter: number; withShortfall: number; moneyMissing: number; noMitar: number } };
+export const getEntitlementOverview = async (fresh = false): Promise<EntitlementOverview> => { await wakeServer(); return api.get('/entitlements/overview' + (fresh ? '?fresh=1' : ''), { timeout: 120000 }).then((r) => r.data); };
+
 export default api;

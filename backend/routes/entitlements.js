@@ -247,7 +247,7 @@ async function buildEntitlements(db, client, onlyLetterId, withCosts = false) {
   }
   // דוחות הלקוח שאין להם פריטים באף מכתב — כדי שיהיה ברור מה עוד חסר
   const covered = new Set(out.flatMap((l) => l.reports.map((r) => r.reportId)));
-  const uncovered = reports.filter((r) => !covered.has(r.id)).map((r) => ({ reportId: r.id, label: `${r.auth_name && r.auth_name !== client.name ? r.auth_name + ' — ' : ''}${reportLabel(r.framework, r.program)}`, hasFinalFile: !!r.final_file_at }));
+  const uncovered = reports.filter((r) => !covered.has(r.id)).map((r) => ({ reportId: r.id, label: `${r.auth_name && r.auth_name !== client.name ? r.auth_name + ' — ' : ''}${reportLabel(r.framework, r.program)}`, hasFinalFile: !!r.final_file_at, finalFileAt: r.final_file_at }));
   return { client, letters: out, uncovered, thresholds: { pct: SIGNIFICANT_PCT, abs: SIGNIFICANT_ABS } };
 }
 
@@ -257,6 +257,51 @@ router.get('/clients/:clientId/entitlements', ah(async (req, res) => {
   if (!client) return res.status(404).json({ error: 'לקוח לא נמצא' });
   const { letters, uncovered, thresholds } = await buildEntitlements(db, client);
   res.json({ letters, uncovered, thresholds });
+}));
+
+/* ---------- מעקב כולל: כל הדוחות מול מכתבי הזכאות ומית"ר (רעות 22.12.2026) ----------
+   "שהתקבלו כספים במכתב זכאות בגין כל הדוחות שהעלנו": לכל דוח — יש מכתב? מה אושר בו מול שלנו? והאם הכסף הועבר לפי מית"ר. */
+let overviewCache = { at: 0, data: null };
+router.get('/entitlements/overview', ah(async (req, res) => {
+  if (req.query.fresh !== '1' && overviewCache.data && Date.now() - overviewCache.at < 60 * 1000) return res.json(overviewCache.data);
+  const db = getDB();
+  const clients = await db.prepare('SELECT * FROM clients ORDER BY name').all();
+  const rows = [];
+  for (const client of clients) {
+    const { letters, uncovered } = await buildEntitlements(db, client);
+    const mitarByLetter = new Map();
+    for (const L of letters) {
+      const raw = await db.prepare('SELECT * FROM entitlement_letters WHERE id = ?').get(L.id);
+      const cmp = mitarComparison(raw, await latestSnapshot(db, L.id));
+      mitarByLetter.set(L.id, cmp.mitar ? { history: !!cmp.history, transferred: cmp.mitar.total.due, basis: cmp.basis, diff: cmp.diffDue, fetchedAt: cmp.mitar.fetchedAt, months: cmp.mitar.months || [] } : null);
+      for (const r of L.reports) {
+        rows.push({
+          clientId: client.id, clientName: client.name, reportId: r.reportId, label: r.label, framework: r.framework, program: r.program,
+          hasFinalFile: r.hasFinalFile, finalFileAt: r.finalFileAt,
+          letter: { id: L.id, date: L.letterDate, authority: L.authority, totalEntitlement: L.totalEntitlement, appealDeadline: L.appealDeadline },
+          ministry: r.totals.ministry, ours: r.totals.ours, diff: r.totals.diff, compared: r.totals.compared, missingOurs: r.totals.missingOurs,
+          significant: r.rows.filter((x) => x.significant).length, notInLetter: r.notInLetter.length,
+          mitar: mitarByLetter.get(L.id),
+        });
+      }
+    }
+    for (const u of uncovered) {
+      rows.push({ clientId: client.id, clientName: client.name, reportId: u.reportId, label: u.label, hasFinalFile: u.hasFinalFile, finalFileAt: u.finalFileAt || null, letter: null, ministry: null, ours: null, diff: null, mitar: null });
+    }
+  }
+  const data = {
+    generatedAt: new Date().toISOString(),
+    rows,
+    summary: {
+      reports: rows.length, withFinal: rows.filter((r) => r.hasFinalFile).length,
+      withLetter: rows.filter((r) => r.letter).length, finalNoLetter: rows.filter((r) => r.hasFinalFile && !r.letter).length,
+      withShortfall: rows.filter((r) => r.significant > 0).length,
+      moneyMissing: rows.filter((r) => r.mitar && r.mitar.diff != null && r.mitar.diff < -SIGNIFICANT_ABS).length,
+      noMitar: rows.filter((r) => r.letter && !r.mitar).length,
+    },
+  };
+  overviewCache = { at: Date.now(), data };
+  res.json(data);
 }));
 
 /* ---------- מכתב ללקוח ב-Word (ניתן לעריכה) ---------- */
