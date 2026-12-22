@@ -401,7 +401,9 @@ function mitarComparison(L, snap) {
   const extrasCompletion = extras.reduce((t, e) => t + (Number(e.completion) || 0), 0);
   const extrasTotal = extras.reduce((t, e) => t + Math.max(Number(e.final) || 0, Number(e.completion) || 0), 0);
   const year = summerYear(L);
-  const letter = { final: sum('final'), advance: sum('advance'), completion: sum('completion'), extrasCompletion, expected: sum('completion') + extrasCompletion, extrasTotal, expectedTotal: sum('final') + extrasTotal };
+  // שורת 'סה"כ' במכתב כבר כוללת את התוספות (רכז רשותי וכו') — אלקנה 22.12.2026: 303,303 + 20,000 = 323,302; מוסיפים תוספות רק כשאין שורת סה"כ ומסכמים לפי סטטוס
+  const hasTot = !!tot;
+  const letter = { final: sum('final') + (hasTot ? 0 : extrasTotal), advance: sum('advance'), completion: sum('completion') + (hasTot ? 0 : extrasCompletion), extrasCompletion, extrasTotal, expected: sum('completion') + (hasTot ? 0 : extrasCompletion), expectedTotal: sum('final') + (hasTot ? 0 : extrasTotal) };
   if (!snap) return { letter, mitar: null, year, fromMonth: `06/${year}` };
   const rows = (() => { try { return JSON.parse(snap.rows || '[]'); } catch { return []; } })();
   const history = rows.some((r) => r.payMonth); // היסטוריה חודשית (מיוני) או רק המהדורה הנוכחית (משיכות ישנות)
