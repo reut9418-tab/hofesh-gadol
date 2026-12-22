@@ -170,7 +170,8 @@ function MitarPanel({ L }: { L: EntitlementLetter }) {
   const agentOnline = !!q?.agentSeenAt && Date.now() - new Date(q.agentSeenAt).getTime() < 2 * 60 * 1000;
   const waiting = !!q?.pending;
   const m = data?.mitar;
-  const exp = data?.letter.expected ?? 0;
+  const hist = !!data?.history;
+  const exp = (hist ? data?.basis : data?.letter.expected) ?? 0;
   // סכום שמופיע במית"ר = הועבר לרשות (רעות 20.12.2026); אין משמעות לעמודת "שולם"
   const tol = Math.max(500, exp * 0.01);
   return (
@@ -191,33 +192,34 @@ function MitarPanel({ L }: { L: EntitlementLetter }) {
       {m && data && (
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(160px,1fr))', gap: 8 }}>
           {[
-            { l: 'השלמה לפי המכתב (כולל תוספות, אחרי קיזוז מקדמות)', v: exp },
-            { l: 'הועבר לרשות לפי מית"ר (נושאי קיץ)', v: m.total.due, d: data.diffDue ?? 0 },
+            hist ? { l: 'סך הזכאות לפי המכתב (מקדמה + השלמה + תוספות)', v: exp } : { l: 'השלמה לפי המכתב (כולל תוספות, אחרי קיזוז מקדמות)', v: exp },
+            hist ? { l: `הועבר לרשות מ-${data.fromMonth} לפי מית"ר (קיץ ${data.year})`, v: m.total.due, d: data.diffDue ?? 0, months: m.months } : { l: 'הועבר לרשות לפי מית"ר (נושאי קיץ)', v: m.total.due, d: data.diffDue ?? 0 },
           ].map((x, i) => (
             <div key={i} style={{ background: '#fff', borderRadius: 8, padding: '6px 10px', border: `1px solid ${T.line}` }}>
               <div style={{ fontSize: 11, color: T.inkSoft }}>{x.l}</div>
               <div style={{ fontSize: 14, fontWeight: 700 }}>₪{fmt(x.v)}</div>
               {x.d != null && <div style={{ fontSize: 11, color: x.d >= -tol ? T.green : T.red }}>{Math.abs(x.d) <= tol ? '✓ הועבר במלואו' : x.d > tol ? `✓ ₪${fmt(x.d)} יותר מהמכתב` : `חסר ₪${fmt(-x.d)} לעומת המכתב`}</div>}
+              {(x as any).months?.length > 0 && <div style={{ fontSize: 10.5, color: T.inkSoft }}>{((x as any).months as { payMonth: string; due: number }[]).map((mo) => `${mo.payMonth}: ₪${fmt(mo.due)}`).join(' · ')}</div>}
             </div>
           ))}
         </div>
       )}
       {m && open && (
         <table style={{ borderCollapse: 'collapse', fontSize: 11.5, maxWidth: 820 }}>
-          <thead><tr style={{ color: T.inkSoft, textAlign: 'right' }}>{['נושא', 'חודש תחולה', 'סכום', 'הערה'].map((h) => <th key={h} style={{ padding: '3px 8px', fontWeight: 600 }}>{h}</th>)}</tr></thead>
+          <thead><tr style={{ color: T.inkSoft, textAlign: 'right' }}>{['נושא', 'חודש תשלום', 'חודש תחולה', 'סכום', 'הערה'].map((h) => <th key={h} style={{ padding: '3px 8px', fontWeight: 600 }}>{h}</th>)}</tr></thead>
           <tbody>
             {m.topics.map((t) => (
               <Fragment key={t.code}>
                 {t.lines.map((ln, i) => (
                   <tr key={i} style={{ borderTop: `1px solid ${T.line}` }}>
-                    <td style={{ padding: '3px 8px' }}>{i === 0 ? `${t.code} ${t.topic}` : ''}</td><td style={{ padding: '3px 8px' }}>{ln.month}</td>
+                    <td style={{ padding: '3px 8px' }}>{i === 0 ? `${t.code} ${t.topic}` : ''}</td><td style={{ padding: '3px 8px' }}>{ln.payMonth || m.edition}</td><td style={{ padding: '3px 8px' }}>{ln.month}</td>
                     <td style={{ padding: '3px 8px' }}>₪{fmt(ln.due)}</td><td style={{ padding: '3px 8px', color: T.inkSoft }}>{ln.note}</td>
                   </tr>
                 ))}
-                <tr style={{ borderTop: `1px solid ${T.line}`, fontWeight: 700, background: T.tealSoft }}><td style={{ padding: '3px 8px' }}>סה"כ {t.code}</td><td /><td style={{ padding: '3px 8px' }}>₪{fmt(t.due)}</td><td /></tr>
+                <tr style={{ borderTop: `1px solid ${T.line}`, fontWeight: 700, background: T.tealSoft }}><td style={{ padding: '3px 8px' }}>סה"כ {t.code}</td><td /><td /><td style={{ padding: '3px 8px' }}>₪{fmt(t.due)}</td><td /></tr>
               </Fragment>
             ))}
-            <tr style={{ borderTop: `2px solid ${T.line}`, fontWeight: 700 }}><td style={{ padding: '3px 8px' }}>סה"כ נושאי קיץ</td><td /><td style={{ padding: '3px 8px' }}>₪{fmt(m.total.due)}</td><td style={{ padding: '3px 8px', color: T.inkSoft, fontWeight: 400 }}>{m.otherCount} שורות אחרות במית"ר אינן נושאי קיץ</td></tr>
+            <tr style={{ borderTop: `2px solid ${T.line}`, fontWeight: 700 }}><td style={{ padding: '3px 8px' }}>סה"כ נושאי קיץ</td><td /><td /><td style={{ padding: '3px 8px' }}>₪{fmt(m.total.due)}</td><td style={{ padding: '3px 8px', color: T.inkSoft, fontWeight: 400 }}>{m.otherCount} שורות אחרות במית"ר אינן נושאי קיץ</td></tr>
           </tbody>
         </table>
       )}

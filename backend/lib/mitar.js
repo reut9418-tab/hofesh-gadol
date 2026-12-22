@@ -26,7 +26,7 @@ const attr = (html, id) => { const m = html.match(new RegExp(`id="${id}"[^>]*val
 const decode = (s) => String(s || '').replace(/&#(\d+);/g, (_, n) => String.fromCharCode(+n)).replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&nbsp;/g, ' ').replace(/<[^>]+>/g, '').trim();
 const num = (s) => { const t = decode(s).replace(/,/g, ''); return /^-?\d+(\.\d+)?$/.test(t) ? Number(t) : null; };
 
-async function fetchMitar(beneficiary, { fetchImpl = fetch, timeoutMs = 30000 } = {}) {
+async function fetchMitar(beneficiary, { fetchImpl = fetch, timeoutMs = 30000, fromMonth = null } = {}) {
   const code = String(beneficiary || '').replace(/\D/g, '');
   if (!code) throw new Error('חסר סמל מוטב');
   const jar = cookieJar();
@@ -66,12 +66,56 @@ async function fetchMitar(beneficiary, { fetchImpl = fetch, timeoutMs = 30000 } 
   // 3) בחירת השורה (postback) — קובע את המוטב ב-session
   res = await follow(await post(home, { ...hidden(html), __EVENTTARGET: row[1], 'ctl00$Main$rbtnMtv': '1', 'ctl00$Main$rblInp': '1', 'ctl00$Main$inpSml': code, 'ctl00$Main$inpShem': '' }, home), home);
   await res.text();
-  // 4) ריכוז תשלומים
+  // 4) ריכוז תשלומים — המהדורה הנוכחית (דף) או היסטוריה חודשית (קבצי ZIP, רעות 22.12.2026: "מיוני 26")
+  if (fromMonth) {
+    const dl = BASE + 'horadatkv.aspx?slct=zip';
+    res = await follow(await go(dl, { headers: { Referer: home } }), home);
+    html = await res.text();
+    const months = listZipMonths(html).filter((m) => cmpMonth(m, fromMonth) >= 0);
+    if (!months.length) throw new Error('לא נמצאו קבצים חודשיים להורדה במית"ר מ-' + fromMonth);
+    const rows = []; const fetched = [];
+    for (const m of months) {
+      const [mm, yy] = m.split('/');
+      const r = await follow(await go(BASE + `Horada.aspx?date=${parseInt(mm)}_${yy}`, { headers: { Referer: dl } }), dl);
+      const buf = Buffer.from(await r.arrayBuffer());
+      if (buf[0] !== 0x50 || buf[1] !== 0x4b) { fetched.push({ month: m, rows: 0, error: 'לא התקבל ZIP' }); continue; }
+      const got = await parseZipCheshbonit(buf, m);
+      rows.push(...got); fetched.push({ month: m, rows: got.length });
+    }
+    return { beneficiary: code, name, edition: months[months.length - 1], fromMonth, months: fetched, rows, total: null, fetchedAt: new Date().toISOString() };
+  }
   res = await follow(await go(BASE + 'cheshbonit.aspx', { headers: { Referer: home } }), home);
   html = await res.text();
   const parsed = parseCheshbonit(html);
   if (!parsed.rows.length && !/ריכוז תשלומים/.test(html)) throw new Error('דף ריכוז התשלומים לא נטען (האתר אולי שינה מבנה)');
   return { beneficiary: code, name, ...parsed, fetchedAt: new Date().toISOString() };
+}
+
+/* חודשי תשלום זמינים להורדה בדף "הורדות" (Horada.aspx?date=M_YYYY) — מוחזרים כ-MM/YYYY מהישן לחדש */
+function listZipMonths(html) {
+  const out = new Set();
+  for (const m of html.matchAll(/Horada\.aspx\?date=(\d{1,2})_(\d{4})/g)) out.add(m[1].padStart(2, '0') + '/' + m[2]);
+  return [...out].sort(cmpMonth);
+}
+const cmpMonth = (a, b) => { const [am, ay] = a.split('/').map(Number); const [bm, by] = b.split('/').map(Number); return (ay - by) || (am - bm); };
+
+/* קובץ ZIP חודשי: *CHESHBONIT.csv (UTF-8 עם BOM): חודש חישוב,חודש תחולה,חשבות,סמל מוטב,שם מוטב,קוד נושא,תאור נושא,סך הכל מגיע,שולם,הפרש לתשלום,יתרת חוב,יתרת ביצוע החודש,הערות */
+async function parseZipCheshbonit(buf, payMonth) {
+  const JSZip = require('jszip');
+  const zip = await JSZip.loadAsync(buf);
+  const name = Object.keys(zip.files).find((f) => /CHESHBONIT\.csv$/i.test(f));
+  if (!name) return [];
+  const text = (await zip.files[name].async('string')).replace(/^\uFEFF/, '');
+  const rows = [];
+  for (const line of text.split(/\r?\n/).slice(1)) {
+    if (!line.trim()) continue;
+    const c = line.split(',');
+    if (c.length < 12 || !/^\d{3}$/.test(c[5])) continue;
+    const note = c.slice(12).join(',').trim();
+    const n = (v) => { const t = String(v || '').trim(); return /^-?\d+(\.\d+)?$/.test(t) ? Number(t) : 0; };
+    rows.push({ payMonth, code: c[5], topic: c[6].trim(), month: c[1].trim(), due: n(c[7]), paid: n(c[8]), diff: n(c[9]), debt: n(c[10]), monthBalance: n(c[11]), note });
+  }
+  return rows;
 }
 
 /* פענוח טבלת "ריכוז תשלומים": קוד נושא | תאור | חודש תחולה | סך הכל מגיע | שולם | הפרש | יתרת חוב | יתרת ביצוע החודש | הערות */
@@ -93,17 +137,24 @@ function parseCheshbonit(html) {
 const isSummer = (r) => SUMMER_CODES.has(String(r.code)) || /קיץ|חופש הגדול/.test(r.topic || '');
 
 /* סיכום נושאי הקיץ: לפי נושא ובסה"כ — מגיע / שולם / נותר */
-function summarizeSummer(rows) {
+function summarizeSummer(rows, { year = null } = {}) {
+  // year: שנת הקיץ — רק שורות שחודש התחולה שלהן באותה שנה (ב-07/2026 שולמה גם השלמת קיץ 2025 עם תחולה 05/2025)
+  const inYear = (r) => !year || String(r.month || '').slice(-4) === String(year);
+  rows = rows.filter((r) => isSummer(r) && inYear(r));
   const byTopic = new Map();
-  for (const r of rows.filter(isSummer)) {
+  for (const r of rows) {
     const k = r.code; const t = byTopic.get(k) || { code: k, topic: r.topic, due: 0, paid: 0, diff: 0, lines: [] };
     t.due += r.due; t.paid += r.paid; t.diff += r.diff; t.lines.push(r); byTopic.set(k, t);
   }
+  // פירוט לפי חודש תשלום (היסטוריה חודשית): מתי הועבר כמה
+  const byMonth = new Map();
+  for (const r of rows) { if (!r.payMonth) continue; byMonth.set(r.payMonth, (byMonth.get(r.payMonth) || 0) + r.due); }
+  const months = [...byMonth.entries()].sort((a, b) => cmpMonth(a[0], b[0])).map(([payMonth, due]) => ({ payMonth, due: Math.round(due * 100) / 100 }));
   const topics = [...byTopic.values()].sort((a, b) => a.code.localeCompare(b.code));
   const tot = topics.reduce((s, t) => ({ due: s.due + t.due, paid: s.paid + t.paid, diff: s.diff + t.diff }), { due: 0, paid: 0, diff: 0 });
   const r2 = (v) => Math.round(v * 100) / 100;
   for (const t of topics) { t.due = r2(t.due); t.paid = r2(t.paid); t.diff = r2(t.diff); }
-  return { topics, total: { due: r2(tot.due), paid: r2(tot.paid), diff: r2(tot.diff) } };
+  return { topics, months, total: { due: r2(tot.due), paid: r2(tot.paid), diff: r2(tot.diff) } };
 }
 
-module.exports = { fetchMitar, parseCheshbonit, summarizeSummer, isSummer, SUMMER_CODES };
+module.exports = { fetchMitar, parseCheshbonit, summarizeSummer, isSummer, SUMMER_CODES, listZipMonths, parseZipCheshbonit, cmpMonth };

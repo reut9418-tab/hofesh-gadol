@@ -343,18 +343,24 @@ function mitarComparison(L, snap) {
   const per = summaries.filter((s) => s.status !== 'סה"כ' && !/· סה"כ$/.test(s.status));
   const sum = (k) => tot?.[k] ?? per.reduce((t, s) => t + (s.amounts?.[k] || 0), 0);
   const extrasCompletion = extras.reduce((t, e) => t + (Number(e.completion) || 0), 0);
-  const letter = { final: sum('final'), advance: sum('advance'), completion: sum('completion'), extrasCompletion, expected: sum('completion') + extrasCompletion };
-  if (!snap) return { letter, mitar: null };
+  const extrasTotal = extras.reduce((t, e) => t + Math.max(Number(e.final) || 0, Number(e.completion) || 0), 0);
+  const year = summerYear(L);
+  const letter = { final: sum('final'), advance: sum('advance'), completion: sum('completion'), extrasCompletion, expected: sum('completion') + extrasCompletion, extrasTotal, expectedTotal: sum('final') + extrasTotal };
+  if (!snap) return { letter, mitar: null, year, fromMonth: `06/${year}` };
   const rows = (() => { try { return JSON.parse(snap.rows || '[]'); } catch { return []; } })();
-  const summer = summarizeSummer(rows);
+  const history = rows.some((r) => r.payMonth); // היסטוריה חודשית (מיוני) או רק המהדורה הנוכחית (משיכות ישנות)
+  const summer = summarizeSummer(rows, { year });
+  // רעות 22.12.2026: לבדוק מיוני אם התקבלו כספים בגין הקיץ — מול סך הזכאות (מקדמה + השלמה + תוספות); במשיכה ישנה של מהדורה אחת — מול ההשלמה בלבד
+  const basis = history ? letter.expectedTotal : letter.expected;
   return {
-    letter,
+    letter, year, fromMonth: `06/${year}`, history, basis,
     mitar: { id: snap.id, beneficiary: snap.beneficiary, name: snap.name, edition: snap.edition, fetchedAt: snap.fetched_at, ...summer, otherCount: rows.length - summer.topics.reduce((t, x) => t + x.lines.length, 0) },
     // "מגיע" במית"ר מול ההשלמה במכתב; "שולם" = מה שבאמת הועבר
-    diffDue: Math.round((summer.total.due - letter.expected) * 100) / 100,
-    diffPaid: Math.round((summer.total.paid - letter.expected) * 100) / 100,
+    diffDue: Math.round((summer.total.due - basis) * 100) / 100,
+    diffPaid: Math.round((summer.total.paid - basis) * 100) / 100,
   };
 }
+const summerYear = (L) => { const y = parseInt(String(L.period_from || L.letter_date || '').slice(0, 4)); return y > 2000 ? y : new Date().getFullYear(); };
 async function latestSnapshot(db, letterId) {
   return db.prepare('SELECT * FROM mitar_snapshots WHERE letter_id = ? ORDER BY id DESC LIMIT 1').get(letterId);
 }
@@ -405,7 +411,7 @@ router.post('/entitlement-letters/:id/mitar', express.json(), ah(async (req, res
   const direct = process.env.MITAR_DIRECT !== '0' && Date.now() > directBlockedUntil;
   if (direct) {
     try {
-      const data = await fetchMitar(beneficiary);
+      const data = await fetchMitar(beneficiary, { fromMonth: `06/${summerYear(L)}` });
       await saveSnapshot(db, L, beneficiary, data);
       return res.json({ ...mitarComparison(L, await latestSnapshot(db, L.id)), queue: await queueState(db, L.id) });
     } catch (e) {
@@ -421,11 +427,11 @@ router.post('/entitlement-letters/:id/mitar', express.json(), ah(async (req, res
 router.get('/mitar/agent/pending', agentAuth, ah(async (req, res) => {
   const db = getDB();
   agentSeenAt = new Date().toISOString();
-  const pending = await db.prepare("SELECT id, letter_id, beneficiary, requested_at FROM mitar_requests WHERE status = 'pending' ORDER BY id").all();
-  const out = { pending: pending.map((r) => ({ requestId: r.id, letterId: r.letter_id, beneficiary: r.beneficiary, requestedAt: r.requested_at })) };
+  const pending = await db.prepare("SELECT r.id, r.letter_id, r.beneficiary, r.requested_at, l.period_from, l.letter_date FROM mitar_requests r LEFT JOIN entitlement_letters l ON l.id = r.letter_id WHERE r.status = 'pending' ORDER BY r.id").all();
+  const out = { pending: pending.map((r) => ({ requestId: r.id, letterId: r.letter_id, beneficiary: r.beneficiary, requestedAt: r.requested_at, fromMonth: `06/${summerYear(r)}` })) };
   if (req.query.all === '1') {
-    const letters = await db.prepare("SELECT id, beneficiary_symbol, authority_name FROM entitlement_letters WHERE beneficiary_symbol IS NOT NULL AND beneficiary_symbol <> '' ORDER BY id").all();
-    out.letters = letters.map((l) => ({ letterId: l.id, beneficiary: l.beneficiary_symbol, authority: l.authority_name }));
+    const letters = await db.prepare("SELECT id, beneficiary_symbol, authority_name, period_from, letter_date FROM entitlement_letters WHERE beneficiary_symbol IS NOT NULL AND beneficiary_symbol <> '' ORDER BY id").all();
+    out.letters = letters.map((l) => ({ letterId: l.id, beneficiary: l.beneficiary_symbol, authority: l.authority_name, fromMonth: `06/${summerYear(l)}` }));
   }
   res.json(out);
 }));

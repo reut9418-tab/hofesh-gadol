@@ -44,12 +44,12 @@ async function api(method, p, body) {
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function pullAndPost({ requestId, letterId, beneficiary, label }) {
+async function pullAndPost({ requestId, letterId, beneficiary, label, fromMonth }) {
   const tag = `${label || ''} מכתב ${letterId} מוטב ${beneficiary}${requestId ? ` (בקשה ${requestId})` : ''}`;
   try {
-    const data = await fetchMitar(beneficiary);
+    const data = await fetchMitar(beneficiary, { fromMonth: fromMonth || null }); // מיוני של שנת הקיץ: קבצים חודשיים (רעות 22.12.2026)
     await api('POST', '/mitar/agent/result', { requestId, letterId, beneficiary, data: { name: data.name, edition: data.edition, rows: data.rows, fetchedAt: data.fetchedAt } });
-    log(`✓ ${tag}: ${data.rows.length} שורות, מהדורה ${data.edition || '?'}`);
+    log(`✓ ${tag}: ${data.rows.length} שורות, ${data.months ? data.months.length + ' חודשים מ-' + fromMonth : 'מהדורה ' + (data.edition || '?')}`);
   } catch (e) {
     log(`✗ ${tag}: ${e.message}`);
     try { await api('POST', '/mitar/agent/result', { requestId, letterId, beneficiary, error: e.message }); } catch (e2) { log(`  (לא הצלחתי לדווח על השגיאה: ${e2.message})`); }
@@ -69,7 +69,7 @@ async function dailyRefreshIfDue() {
   if (last === today || now.getHours() < REFRESH_HOUR) return;
   const { letters } = await api('GET', '/mitar/agent/pending?all=1');
   log(`רענון יומי: ${(letters || []).length} מכתבים`);
-  for (const l of letters || []) { await pullAndPost({ letterId: l.letterId, beneficiary: l.beneficiary, label: `[רענון ${l.authority || ''}]` }); await sleep(2500); }
+  for (const l of letters || []) { await pullAndPost({ letterId: l.letterId, beneficiary: l.beneficiary, fromMonth: l.fromMonth, label: `[רענון ${l.authority || ''}]` }); await sleep(2500); }
   fs.writeFileSync(LAST_REFRESH, today);
 }
 

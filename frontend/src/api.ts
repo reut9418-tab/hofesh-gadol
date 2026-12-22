@@ -473,10 +473,11 @@ export const deleteEntitlementLetter = (id: number) => api.delete(`/entitlement-
 export const entitlementLetterPdfUrl = (id: number) => `${API_BASE}/entitlement-letters/${id}/pdf`;
 export const entitlementClientLetterUrl = (clientId: number, id: number) => `${API_BASE}/clients/${clientId}/entitlement-letters/${id}/client-letter.docx`;
 // מית"ר — ריכוז תשלומים למוטב של המכתב מול הזכאות במכתב
-export type MitarTopic = { code: string; topic: string; due: number; paid: number; diff: number; lines: { code: string; topic: string; month: string; due: number; paid: number; diff: number; note: string }[] };
+export type MitarTopic = { code: string; topic: string; due: number; paid: number; diff: number; lines: { code: string; topic: string; month: string; payMonth?: string; due: number; paid: number; diff: number; note: string }[] };
 export type MitarComparison = {
-  letter: { final: number; advance: number; completion: number; extrasCompletion: number; expected: number };
-  mitar: { id: number; beneficiary: string; name: string; edition: string | null; fetchedAt: string; topics: MitarTopic[]; total: { due: number; paid: number; diff: number }; otherCount: number } | null;
+  letter: { final: number; advance: number; completion: number; extrasCompletion: number; expected: number; extrasTotal?: number; expectedTotal?: number };
+  mitar: { id: number; beneficiary: string; name: string; edition: string | null; fetchedAt: string; topics: MitarTopic[]; months?: { payMonth: string; due: number }[]; total: { due: number; paid: number; diff: number }; otherCount: number } | null;
+  year?: number; fromMonth?: string; history?: boolean; basis?: number;
   diffDue?: number; diffPaid?: number;
   queued?: boolean; requestId?: number;
   queue?: { pending: { id: number; requestedAt: string } | null; lastError: { error: string; at: string } | null; agentSeenAt: string | null };
