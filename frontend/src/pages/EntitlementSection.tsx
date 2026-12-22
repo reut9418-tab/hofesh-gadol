@@ -108,10 +108,10 @@ function ReportCompare({ rep }: { rep: EntitlementReport }) {
             <Fragment key={r.itemId}>
               <tr style={{ borderTop: `1px solid ${T.line}`, background: r.significant ? T.redBg + '66' : undefined }}>
                 <td style={{ padding: '5px 6px', direction: 'ltr', textAlign: 'right', color: T.inkSoft }}>{r.symbol || '—'}</td>
-                <td style={{ padding: '5px 6px', fontWeight: 600 }}>{r.name || '—'}{r.statusType ? <span style={{ fontWeight: 400, color: T.inkSoft, fontSize: 11 }}> · {r.statusType}</span> : null}{r.why ? <div style={{ fontWeight: 400, color: T.red, fontSize: 11 }}>{r.why}</div> : null}{r.operators ? <div style={{ fontWeight: 400, color: T.inkSoft, fontSize: 11 }} title="המכתב מרכז את כל הגנים ברשות — ההשוואה מול סכום כל המפעילים שלנו ברשות">כל המפעילים ברשות — {r.operators.map((o) => `${o.client}: צפוי ₪${fmt(o.ours)}${o.ministry != null ? `, לפי המכתב ₪${fmt(o.ministry)}` : ''}`).join(' · ')}</div> : null}</td>
-                <td style={{ padding: '5px 6px' }}>₪{fmt(r.ministry)}{r.ministryAides > 0 ? <span style={{ color: T.inkSoft, fontSize: 11 }}> +₪{fmt(r.ministryAides)} סייעות</span> : null}</td>
-                <td style={{ padding: '5px 6px' }}>{r.ours != null ? '₪' + fmt(r.ours) : <span style={{ color: T.amber }} title="אין לשורה זו סכום לתשלום בדוח שלנו">אין נתון</span>}</td>
-                <td style={{ padding: '5px 6px' }}><DiffCell diff={r.diff} pct={r.pct} significant={r.significant} /></td>
+                <td style={{ padding: '5px 6px', fontWeight: 600 }}>{r.name || '—'}{r.statusType ? <span style={{ fontWeight: 400, color: T.inkSoft, fontSize: 11 }}> · {r.statusType}</span> : null}{r.why ? <div style={{ fontWeight: 400, color: T.red, fontSize: 11 }}>{r.why}</div> : null}{r.operators ? <div style={{ fontWeight: 400, color: T.inkSoft, fontSize: 11 }} title="המכתב מרכז את כל הגנים ברשות בסכום אחד; חלקכם חושב לפי הזכאות המחושבת בדוח שלכם מתוך כלל המפעילים">חלקכם מתוך שורת הגנים במכתב (₪{fmt(r.ministry)} לכל הרשות, {r.operators.length} מפעילים)</div> : null}</td>
+                <td style={{ padding: '5px 6px' }}>₪{fmt(r.ownMinistry ?? r.ministry)}{r.ministryAides > 0 ? <span style={{ color: T.inkSoft, fontSize: 11 }}> +₪{fmt(r.ministryAides)} סייעות</span> : null}</td>
+                <td style={{ padding: '5px 6px' }}>{(r.ownOurs ?? r.ours) != null ? '₪' + fmt(r.ownOurs ?? r.ours) : <span style={{ color: T.amber }} title="אין לשורה זו סכום לתשלום בדוח שלנו">אין נתון</span>}</td>
+                <td style={{ padding: '5px 6px' }}><DiffCell diff={r.ownDiff ?? r.diff} pct={r.ownPct ?? r.pct} significant={r.significant} /></td>
                 <td style={{ padding: '5px 6px', color: r.kids.control != null && r.kids.reported != null && r.kids.control < r.kids.reported ? T.red : T.inkSoft }}>
                   {fmt(r.kids.reported)} / {fmt(r.kids.control)}
                 </td>
@@ -285,7 +285,9 @@ function LetterCard({ L, clientId, onDeleted }: { L: EntitlementLetter; clientId
       <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', background: T.tealSoft, borderRadius: 8, padding: '10px 14px' }}>
         <span style={{ fontWeight: 700, fontSize: 14 }}>📨 מכתב זכאות — {L.authority || L.filename}</span>
         <span style={{ fontSize: 12, color: T.inkSoft }}>מיום {dateHe(L.letterDate)} · תקופה {dateHe(L.periodFrom)}–{dateHe(L.periodTo)}</span>
-        <span style={{ fontSize: 13 }}>זכאות סופית לרשות: <b>₪{fmt(L.totalEntitlement)}</b></span>
+        {L.multiOperator
+          ? <span style={{ fontSize: 13 }} title={`זכאות הרשות כולה במכתב: ₪${fmt(L.totalEntitlement)} — כולל מפעילים אחרים`}>חלקכם לפי המכתב: <b>₪{fmt(L.ownTotal)}</b></span>
+          : <span style={{ fontSize: 13 }}>זכאות סופית לרשות: <b>₪{fmt(L.totalEntitlement)}</b></span>}
         {L.appealDeadline && (
           <span style={{ fontSize: 12, color: appealSoon ? T.red : T.inkSoft, fontWeight: appealSoon ? 700 : 400 }}>ערעור עד {dateHe(L.appealDeadline)}</span>
         )}
@@ -299,7 +301,7 @@ function LetterCard({ L, clientId, onDeleted }: { L: EntitlementLetter; clientId
           try { await deleteEntitlementLetter(L.id); onDeleted(); } finally { setBusy(false); }
         }} style={{ border: 'none', background: 'transparent', color: T.red, cursor: 'pointer', fontSize: 14, fontWeight: 700, padding: 0 }}>✕</button>
       </div>
-      {L.summaries.length > 0 && (
+      {L.summaries.length > 0 && !L.multiOperator && (
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(150px,1fr))', gap: 8 }}>
           {[
             { l: 'זכאות סופית (לרשות)', v: final },
@@ -314,7 +316,7 @@ function LetterCard({ L, clientId, onDeleted }: { L: EntitlementLetter; clientId
           ))}
         </div>
       )}
-      {L.summaries.length > 0 && (
+      {L.summaries.length > 0 && !L.multiOperator && (
         <table style={{ borderCollapse: 'collapse', fontSize: 11.5, maxWidth: 760 }}>
           <thead><tr style={{ color: T.inkSoft, textAlign: 'right' }}>
             <th style={{ padding: '3px 8px', fontWeight: 600 }}>מעמד</th><th style={{ padding: '3px 8px', fontWeight: 600 }}>זכאות מקורית</th><th style={{ padding: '3px 8px', fontWeight: 600 }}>מקדמה</th>
@@ -336,6 +338,11 @@ function LetterCard({ L, clientId, onDeleted }: { L: EntitlementLetter; clientId
       {L.warnings.length > 0 && <div style={{ fontSize: 11.5, color: T.amber }}>⚠ {L.warnings.join(' · ')}</div>}
       {L.reports.length === 0 && <div style={{ fontSize: 12.5, color: T.amber }}>לא נמצאו דוחות של הלקוח שמתאימים למוסדות במכתב (לפי מסגרת, תקופה וסמל).</div>}
       {L.reports.map((rep) => <ReportCompare key={rep.reportId} rep={rep} />)}
+      {L.multiOperator && (L.unmatchedCount || 0) > 0 && (
+        <div style={{ fontSize: 11.5, color: T.inkSoft, background: T.paper, borderRadius: 8, padding: '8px 12px' }}>
+          עוד {L.unmatchedCount} שורות במכתב שייכות למפעילים אחרים ברשות ואינן מוצגות כאן.
+        </div>
+      )}
       {L.unmatched.length > 0 && (
         <div style={{ fontSize: 11.5, color: T.inkSoft, background: T.paper, borderRadius: 8, padding: '8px 12px' }}>
           {L.unmatched.length} מוסדות במכתב שאינם בדוחות שלנו (סה"כ ₪{fmt(L.unmatchedTotal)}) — כנראה מפעילים אחרים ברשות:{' '}

@@ -442,6 +442,7 @@ export type EntitlementRow = {
   operators?: { client: string; ours: number; ministry?: number; kids?: number; why?: string | null }[] | null;
   itemId: number; symbol: string | null; name: string; statusType: string | null;
   ministry: number | null; ministryAides: number; ours: number | null; oursAides: number; diff: number | null; pct: number | null; significant: boolean;
+  ownMinistry?: number | null; ownOurs?: number | null; ownDiff?: number | null; ownPct?: number | null;
   kids: { reported: number | null; control: number | null; eligible: number | null; ours: number | null };
   netActual: number | null; netNormative: number | null; flexAddition: number | null; stateShare: number | null; staffingOk: number | null;
   baskets: Record<string, EntitlementBasket>; inSystem: boolean;
@@ -459,7 +460,7 @@ export type EntitlementLetter = {
   createdAt: string; note: string | null; summaries: EntitlementSummary[]; warnings: string[]; extras?: EntitlementExtra[];
   reports: EntitlementReport[];
   unmatched: { symbol: string | null; name: string | null; framework: string; statusType: string | null; ministry: number | null }[];
-  unmatchedTotal: number;
+  unmatchedTotal: number; unmatchedCount?: number; multiOperator?: boolean; ownTotal?: number;
 };
 export type EntitlementsData = { letters: EntitlementLetter[]; uncovered: { reportId: number; label: string; hasFinalFile: boolean }[]; thresholds: { pct: number; abs: number } };
 export const getEntitlements = (clientId: number): Promise<EntitlementsData> => api.get(`/clients/${clientId}/entitlements`).then((r) => r.data);

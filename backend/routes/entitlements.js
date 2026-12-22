@@ -208,10 +208,17 @@ async function buildEntitlements(db, client, onlyLetterId, withCosts = false) {
         const diff = ours != null && ministry != null ? r2(ministry - ours) : null;
         const pct = diff != null && ours ? r2((diff / ours) * 100) : null;
         let baskets = {}; try { baskets = JSON.parse(it.baskets || '{}'); } catch { /* ריק */ }
+        // כמה מפעילים ברשות (אלעד, רעות 22.12.2026): כל מפעיל רואה רק את חלקו — חלוקת סכום המכתב לפי הזכאות המחושבת בדוח של כל מפעיל
+        const me = operators ? operators.find((o) => o.client === client.name) : null;
+        const ownOurs = operators ? (me ? me.ours : null) : ours;
+        const ownMinistry = operators ? (me && me.ministry != null ? me.ministry : null) : ministry;
+        const ownDiff = ownOurs != null && ownMinistry != null ? r2(ownMinistry - ownOurs) : diff;
+        const ownPct = ownDiff != null && ownOurs ? r2((ownDiff / ownOurs) * 100) : pct;
         rows.push({
           itemId: it.id, symbol: it.symbol, name: (inst && inst.name) || it.name || '', statusType: it.status_type, note: it.note || null,
           ministry, ministryAides: Number(it.payment_aides) || 0, ours, oursAides, diff, pct,
-          significant: diff != null && (diff < -SIGNIFICANT_ABS || (pct != null && pct < -SIGNIFICANT_PCT)), // רק חוסר; עודף אינו בעיה (רעות 20.12.2026)
+          ownMinistry, ownOurs, ownDiff, ownPct,
+          significant: ownDiff != null && (ownDiff < -SIGNIFICANT_ABS || (ownPct != null && ownPct < -SIGNIFICANT_PCT)), // רק חוסר; עודף אינו בעיה (רעות 20.12.2026)
           kids: { reported: it.kids_reported, control: it.kids_control, eligible: it.kids_eligible, ours: inst ? inst.children_count : null },
           netActual: it.net_actual, netNormative: it.net_normative, flexAddition: it.flex_addition, stateShare: it.state_share, staffingOk: it.staffing_ok,
           baskets, inSystem: !!inst, operators,
@@ -227,11 +234,15 @@ async function buildEntitlements(db, client, onlyLetterId, withCosts = false) {
         reportId: rid, label: `${report.auth_name && report.auth_name !== client.name ? report.auth_name + ' — ' : ''}${reportLabel(report.framework, report.program)}`,
         framework: report.framework, program: report.program, hasFinalFile: !!report.final_file_at, finalFileAt: report.final_file_at,
         rows: rows.sort((a, b) => Math.abs(b.diff || 0) - Math.abs(a.diff || 0)),
-        totals: { ministry: sum((r) => r.ministry), ours: sum((r) => r.ours), diff: sum((r) => r.diff), ministryAides: sum((r) => r.ministryAides), oursAides: sum((r) => r.oursAides),
+        totals: { ministry: sum((r) => r.ownMinistry ?? r.ministry), ours: sum((r) => r.ownOurs ?? r.ours), diff: sum((r) => r.ownDiff ?? r.diff), ministryAides: sum((r) => r.ministryAides), oursAides: sum((r) => r.oursAides),
           compared: rows.filter((r) => r.diff != null).length, missingOurs: rows.filter((r) => r.ours == null).length },
         notInLetter,
       });
     }
+    // כמה מפעילים ברשות: אותו מכתב (אותה רשות) הועלה גם אצל לקוחות אחרים, או שורת גנים משותפת — כל מפעיל רואה רק את החלק שלו
+    const otherClients = L.authority_name ? Number((await db.prepare('SELECT COUNT(DISTINCT client_id) n FROM entitlement_letters WHERE authority_name = ? AND client_id <> ?').get(L.authority_name, clientId) || {}).n) : 0;
+    const multiOperator = otherClients > 0 || reportsOut.some((r) => r.rows.some((x) => x.operators));
+    const ownTotal = r2(reportsOut.reduce((t, r) => t + (r.totals.ministry || 0), 0));
     let summaries = [], warnings = [], extras = [];
     try { summaries = JSON.parse(L.summaries || '[]'); } catch { /* ריק */ }
     try { extras = JSON.parse(L.extras || '[]'); } catch { /* ריק */ }
@@ -240,8 +251,8 @@ async function buildEntitlements(db, client, onlyLetterId, withCosts = false) {
       id: L.id, filename: L.filename, letterDate: L.letter_date, authority: L.authority_name, beneficiarySymbol: L.beneficiary_symbol,
       periodFrom: L.period_from, periodTo: L.period_to, totalEntitlement: L.total_entitlement, appealDeadline: L.appeal_deadline, submittedAt: L.submitted_at,
       createdAt: L.created_at, note: L.note, summaries, warnings, extras,
-      reports: reportsOut,
-      unmatched: unmatched.map((it) => ({ symbol: it.symbol, name: it.name, framework: it.framework, statusType: it.status_type, ministry: it.payment_total })),
+      reports: reportsOut, multiOperator, ownTotal, unmatchedCount: unmatched.length,
+      unmatched: (multiOperator ? [] : unmatched).map((it) => ({ symbol: it.symbol, name: it.name, framework: it.framework, statusType: it.status_type, ministry: it.payment_total })),
       unmatchedTotal: r2(unmatched.reduce((s, it) => s + (Number(it.payment_total) || 0), 0)),
     });
   }
