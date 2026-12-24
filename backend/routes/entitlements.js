@@ -15,10 +15,12 @@ const { fetchMitar, summarizeSummer } = require('../lib/mitar');
 const mailer = require('../lib/mailer');
 
 /* הסבר קצר ללקוח למה המשרד אישר פחות: בקרת שטח (ילדים), הוצאות מעל הנורמטיבי שלא הוכרו, איוש, או הערת המשרד */
-function explainShortfall(it, baskets, ours, ministry) {
+function explainShortfall(it, baskets, ours, ministry, kidsOurs) {
   if (it.note) return it.note; // המשרד נימק בעצמו (למשל מכינה מתחת למינימום משתתפים)
   const parts = [];
-  const rep = Number(it.kids_reported), ctl = Number(it.kids_control), elg = Number(it.kids_eligible);
+  // בגנים המכתב לא מפרט 'דווח/בקרה' — משווים את הילדים שהוכרו לילדים בדוח שלנו (קרית ביאליק 24.12.2026: 1,581 מתוך 1,593)
+  const rep = Number(it.kids_reported) || Number(kidsOurs) || 0, ctl = Number(it.kids_control), elg = Number(it.kids_eligible);
+  let kidsGap = 0;
   let kd = null; try { kd = it.kids_detail ? JSON.parse(it.kids_detail) : null; } catch { kd = null; }
   const n = (v) => Math.round(Number(v) || 0);
   if (kd && kd.reported && kd.eligible) {
@@ -27,14 +29,22 @@ function explainShortfall(it, baskets, ours, ministry) {
     const dr = n(kd.reported.regular) - n(kd.eligible.regular), ds = n(kd.reported.special) - n(kd.eligible.special);
     if (dr > 0) kids.push(`הוכרו ${n(kd.eligible.regular)} מתוך ${n(kd.reported.regular)} ילדי חינוך רגיל${kd.control && n(kd.control.regular) < n(kd.reported.regular) ? ` (בבקרה נספרו ${n(kd.control.regular)})` : ''}`);
     if (ds > 0) kids.push(n(kd.eligible.special) === 0 ? `${n(kd.reported.special)} ילדי חינוך מיוחד שדווחו לא הוכרו כלל${kd.control && !n(kd.control.special) ? ' (בבקרה לא נספרו ילדי חינוך מיוחד)' : ''}` : `הוכרו ${n(kd.eligible.special)} מתוך ${n(kd.reported.special)} ילדי חינוך מיוחד`);
-    if (kids.length) parts.push(`בקרת שטח: ${kids.join('; ')}`);
-  } else if (rep > 0 && elg > 0 && elg < rep - 0.5) parts.push(`בקרת שטח: לתקצוב ${Math.round(elg)} ילדים מתוך ${Math.round(rep)} שדווחו${ctl > 0 && ctl < rep - 0.5 ? ` (נספרו ${Math.round(ctl)} בבקרה)` : ''}`);
+    if (kids.length) { parts.push(`בקרת שטח: ${kids.join('; ')}`); kidsGap = Math.max(0, dr) + Math.max(0, ds); }
+  } else if (rep > 0 && elg > 0 && elg < rep - 0.5) { parts.push(`בקרת המשרד: הוכרו ${Math.round(elg)} ילדים מתוך ${Math.round(rep)} שדווחו (${Math.round(rep - elg)} פחות)${ctl > 0 && ctl < rep - 0.5 ? `; נספרו ${Math.round(ctl)} בבקרה` : ''}`); kidsGap = rep - elg; }
   else if (rep > 0 && ctl > 0 && ctl < rep - 0.5) parts.push(`בקרת שטח: נספרו ${Math.round(ctl)} ילדים מתוך ${Math.round(rep)} שדווחו`);
   const over = Object.entries(baskets || {})
     .filter(([k, v]) => k !== 'total' && k !== 'activity_total' && v && v.actual != null && v.recognized != null && v.actual > v.recognized + 50)
     .map(([k, v]) => ({ k, amt: Math.round(v.actual - v.recognized) })).sort((a, b) => b.amt - a.amt);
   const overSum = over.reduce((t, o) => t + o.amt, 0);
-  if (overSum > 0 && (ours == null || overSum > 0.01 * ours)) parts.push(`הוצאות מעל התקציב הנורמטיבי שלא הוכרו (₪${overSum.toLocaleString('he-IL')}): ${over.slice(0, 3).map((o) => `${BASKET_HEB[o.k] || o.k} ₪${o.amt.toLocaleString('he-IL')}`).join(', ')}`);
+  // הוצאות מעל הנורמטיבי לא הוכרו גם בדוח שלנו — מציינים אותן רק כשהפער גדול ממה שהפחתת הילדים מסבירה (עד ~₪1,000 לילד)
+  const gap = ours != null && ministry != null ? ours - ministry : null;
+  const kidsExplain = kidsGap > 0 && gap != null && gap <= kidsGap * 1000;
+  if (overSum > 0 && !kidsExplain && (ours == null || overSum > 0.01 * ours)) parts.push(`הוצאות מעל התקציב הנורמטיבי שלא הוכרו (₪${overSum.toLocaleString('he-IL')}): ${over.slice(0, 3).map((o) => `${BASKET_HEB[o.k] || o.k} ₪${o.amt.toLocaleString('he-IL')}`).join(', ')}`);
+  const nn = it.net_normative != null ? Number(it.net_normative) : null, na = it.net_actual != null ? Number(it.net_actual) : null;
+  // גבעת זאב הרחבה 24.12.2026: המשרד איפס את התקופה ("תקופת הפעילות נמוכה מהתקופה הנדרשת") — התקציב הנורמטיבי כמעט 0
+  if (nn != null && ours > 0 && nn < 0.1 * ours) return `המשרד לא הכיר בתקופה לתקצוב (תקציב נורמטיבי ₪${Math.round(nn).toLocaleString('he-IL')} בלבד) — במכתב: "תקופת הפעילות נמוכה מהתקופה הנדרשת" או 0 ילדים לתקצוב; יש לבדוק את ימי הפעילות ולשקול ערעור`;
+  // גבעת זאב בסיס: הביצוע בפועל נמוך מהתקציב הנורמטיבי והמשרד משלם לפי הנמוך; הדוח שלנו צפה את הנורמטיבי
+  if (na != null && nn != null && na < nn - 50 && ours != null && ours > na * 1.01 && !kidsGap) parts.unshift(`הביצוע בפועל (נטו ₪${Math.round(na).toLocaleString('he-IL')}) נמוך מהתקציב הנורמטיבי (₪${Math.round(nn).toLocaleString('he-IL')}) והמשרד משלם לפי הנמוך`);
   if (it.staffing_ok != null && !Number(it.staffing_ok)) parts.push('איוש משרות לא תקין לפי בקרת המשרד');
   if (!parts.length && ours != null && ministry != null && ministry < ours) parts.push('המשרד חישב סכום נמוך מהצפי ללא פירוט נוסף במכתב');
   return parts.join('; ');
@@ -222,7 +232,7 @@ async function buildEntitlements(db, client, onlyLetterId, withCosts = false) {
           kids: { reported: it.kids_reported, control: it.kids_control, eligible: it.kids_eligible, ours: inst ? inst.children_count : null },
           netActual: it.net_actual, netNormative: it.net_normative, flexAddition: it.flex_addition, stateShare: it.state_share, staffingOk: it.staffing_ok,
           baskets, inSystem: !!inst, operators,
-          why: operators && operators.onlyOne ? (operators.find((o) => o.client === client.name)?.why || `המשרד הכיר רק בדוח של ${operators.onlyOne} (${it.kids_eligible} ילדים); דוחות המפעילים האחרים ברשות לא נכללו`) : diff != null && diff < -SIGNIFICANT_ABS ? explainShortfall(it, baskets, ours, ministry) : (it.note || ''),
+          why: operators && operators.onlyOne ? (operators.find((o) => o.client === client.name)?.why || `המשרד הכיר רק בדוח של ${operators.onlyOne} (${it.kids_eligible} ילדים); דוחות המפעילים האחרים ברשות לא נכללו`) : diff != null && diff < -SIGNIFICANT_ABS ? explainShortfall(it, baskets, ours, ministry, inst ? inst.children_count : null) : (it.note || ''),
           security: baskets.security?.recognized ?? null, overhead: baskets.management?.recognized ?? null,
           authorityAides: r2(it.framework === 'gardens' ? authAidesTotal : (authAides.get(String(it.symbol)) || 0)),
         });
@@ -241,7 +251,8 @@ async function buildEntitlements(db, client, onlyLetterId, withCosts = false) {
     }
     // כמה מפעילים ברשות: אותו מכתב (אותה רשות) הועלה גם אצל לקוחות אחרים, או שורת גנים משותפת — כל מפעיל רואה רק את החלק שלו
     const otherClients = L.authority_name ? Number((await db.prepare('SELECT COUNT(DISTINCT client_id) n FROM entitlement_letters WHERE authority_name = ? AND client_id <> ?').get(L.authority_name, clientId) || {}).n) : 0;
-    const multiOperator = otherClients > 0 || reportsOut.some((r) => r.rows.some((x) => x.operators));
+    // גם כשבמכתב יש מוסדות שאינם בדוחות של הלקוח (מפעילים אחרים ברשות שלא קיבלו מאיתנו שירות — רעות 24.12.2026): מציגים רק את חלקו
+    const multiOperator = otherClients > 0 || reportsOut.some((r) => r.rows.some((x) => x.operators)) || unmatched.length > 0;
     const ownTotal = r2(reportsOut.reduce((t, r) => t + (r.totals.ministry || 0), 0));
     let summaries = [], warnings = [], extras = [];
     try { summaries = JSON.parse(L.summaries || '[]'); } catch { /* ריק */ }

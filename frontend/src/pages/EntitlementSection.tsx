@@ -325,7 +325,7 @@ function LetterCard({ L, clientId, onDeleted }: { L: EntitlementLetter; clientId
           <tbody>{L.summaries.filter((s) => s.amounts).map((s) => (
             <tr key={s.status} style={{ borderTop: `1px solid ${T.line}`, fontWeight: /סה"כ/.test(s.status) ? 700 : 400, background: s.status === 'סה"כ' ? T.tealSoft : undefined }}>
               <td style={{ padding: '3px 8px', fontWeight: 600 }}>{s.status}</td>
-              {['original', 'advance', 'byControl', 'byReport', 'final', 'completion'].map((k) => <td key={k} style={{ padding: '3px 8px' }}>₪{fmt(s.amounts?.[k] ?? null)}</td>)}
+              {['original', 'advance', 'byControl', 'byReport', 'final', 'completion'].map((k) => <td key={k} style={{ padding: '3px 8px' }} title={s.amounts?.[k] == null ? 'אין סכום בשורה זו במכתב — לפי בקרה ולפי דוח ביצוע הם שלבי ביניים ולא מסוכמים' : undefined}>{s.amounts?.[k] == null ? '—' : '₪' + fmt(s.amounts[k])}</td>)}
             </tr>
           ))}</tbody>
         </table>
@@ -340,7 +340,7 @@ function LetterCard({ L, clientId, onDeleted }: { L: EntitlementLetter; clientId
       {L.reports.map((rep) => <ReportCompare key={rep.reportId} rep={rep} />)}
       {L.multiOperator && (L.unmatchedCount || 0) > 0 && (
         <div style={{ fontSize: 11.5, color: T.inkSoft, background: T.paper, borderRadius: 8, padding: '8px 12px' }}>
-          עוד {L.unmatchedCount} שורות במכתב שייכות למפעילים אחרים ברשות ואינן מוצגות כאן.
+          עוד {L.unmatchedCount} שורות במכתב (מוסדות שאינם בדוחות שלכם — כנראה מפעילים אחרים ברשות) אינן מוצגות כאן. זכאות הרשות כולה במכתב: ₪{fmt(L.totalEntitlement)}.
         </div>
       )}
       {L.unmatched.length > 0 && (
