@@ -39,14 +39,13 @@ function explainShortfall(it, baskets, ours, ministry, kidsOurs) {
   // הוצאות מעל הנורמטיבי לא הוכרו גם בדוח שלנו — מציינים אותן רק כשהפער גדול ממה שהפחתת הילדים מסבירה (עד ~₪1,000 לילד)
   const gap = ours != null && ministry != null ? ours - ministry : null;
   const kidsExplain = kidsGap > 0 && gap != null && gap <= kidsGap * 1000;
-  if (overSum > 0 && !kidsExplain && (ours == null || overSum > 0.01 * ours)) parts.push(`הוצאות מעל התקציב הנורמטיבי שלא הוכרו (₪${overSum.toLocaleString('he-IL')}): ${over.slice(0, 3).map((o) => `${BASKET_HEB[o.k] || o.k} ₪${o.amt.toLocaleString('he-IL')}`).join(', ')}`);
+  if (false && overSum > 0 && !kidsExplain && (ours == null || overSum > 0.01 * ours)) parts.push(`הוצאות מעל התקציב הנורמטיבי שלא הוכרו (₪${overSum.toLocaleString('he-IL')}): ${over.slice(0, 3).map((o) => `${BASKET_HEB[o.k] || o.k} ₪${o.amt.toLocaleString('he-IL')}`).join(', ')}`);
   const nn = it.net_normative != null ? Number(it.net_normative) : null, na = it.net_actual != null ? Number(it.net_actual) : null;
   // גבעת זאב הרחבה 24.12.2026: המשרד איפס את התקופה ("תקופת הפעילות נמוכה מהתקופה הנדרשת") — התקציב הנורמטיבי כמעט 0
   if (nn != null && ours > 0 && nn < 0.1 * ours) return `המשרד לא הכיר בתקופה לתקצוב (תקציב נורמטיבי ₪${Math.round(nn).toLocaleString('he-IL')} בלבד) — במכתב: "תקופת הפעילות נמוכה מהתקופה הנדרשת" או 0 ילדים לתקצוב; יש לבדוק את ימי הפעילות ולשקול ערעור`;
-  // גבעת זאב בסיס: הביצוע בפועל נמוך מהתקציב הנורמטיבי והמשרד משלם לפי הנמוך; הדוח שלנו צפה את הנורמטיבי
-  if (na != null && nn != null && na < nn - 50 && ours != null && ours > na * 1.01 && !kidsGap) parts.unshift(`הביצוע בפועל (נטו ₪${Math.round(na).toLocaleString('he-IL')}) נמוך מהתקציב הנורמטיבי (₪${Math.round(nn).toLocaleString('he-IL')}) והמשרד משלם לפי הנמוך`);
   if (it.staffing_ok != null && !Number(it.staffing_ok)) parts.push('איוש משרות לא תקין לפי בקרת המשרד');
-  if (!parts.length && ours != null && ministry != null && ministry < ours) parts.push('המשרד חישב סכום נמוך מהצפי ללא פירוט נוסף במכתב');
+  // רעות 24.12.2026: בשלב זה הסבר לפער הוא רק ילדים שהוכרו או תקופת הרחבה שלא הוכרה; כל פער אחר מסומן לבדיקה
+  if (!parts.length && ours != null && ministry != null && ministry < ours) parts.push('פער שאינו מוסבר בילדים או בתקופה — לבדיקה');
   return parts.join('; ');
 }
 const { isPdfBuffer } = require('../lib/ledgerPdf');
